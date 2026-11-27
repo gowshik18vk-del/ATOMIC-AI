@@ -123,7 +123,7 @@ class ProviderAdapter(ABC):
                         stream=False,
                     )
                 ),
-                timeout=12.0,
+                timeout=22.0,
             )
             return bool(res and res.content.strip())
         except Exception:
