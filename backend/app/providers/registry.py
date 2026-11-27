@@ -147,6 +147,18 @@ class ModelRegistry:
         await asyncio.gather(
             *(_refresh_one(pid, adapter) for pid, adapter in self.adapters.items())
         )
+        # Deduplicate across providers directly in state, preferring direct providers (e.g. NVIDIA) over OpenRouter
+        all_candidates: list[NormalizedModel] = []
+        for state in self._states.values():
+            if state.connection_status == "connected":
+                all_candidates.extend(state.verified_free_models)
+        deduped = deduplicate_models(all_candidates)
+        kept_keys = {(m.provider_id, m.model_id) for m in deduped}
+        for state in self._states.values():
+            state.verified_free_models = [
+                m for m in state.verified_free_models if (m.provider_id, m.model_id) in kept_keys
+            ]
+
         self._last_refresh_monotonic = time.monotonic()
         self._last_refreshed_at = datetime.now(timezone.utc)
 

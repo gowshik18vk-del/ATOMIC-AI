@@ -86,6 +86,57 @@ def test_clean_model_name_and_deduplication():
 
 
 @pytest.mark.asyncio
+async def test_registry_refresh_deduplicates_openrouter_and_nvidia_preferring_nvidia(test_settings):
+    import httpx
+    from tests.conftest import json_response, make_mock_client
+
+    settings = Settings(
+        **{
+            **test_settings.model_dump(),
+            "gemini_api_key": "",
+            "groq_api_key": "",
+            "cerebras_api_key": "",
+            "nvidia_free_tier_verified": True,
+            "verify_models_on_refresh": False,
+        }
+    )
+    registry = ModelRegistry(settings)
+    registry.set_injected_client(
+        "openrouter",
+        make_mock_client(
+            lambda _r: json_response(
+                200,
+                {
+                    "data": [
+                        {
+                            "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+                            "name": "NVIDIA: Nemotron 3 Ultra (free)",
+                            "pricing": {"prompt": "0", "completion": "0"},
+                        }
+                    ]
+                },
+            )
+        ),
+    )
+    registry.set_injected_client(
+        "nvidia",
+        make_mock_client(
+            lambda _r: json_response(
+                200,
+                {"data": [{"id": "nvidia/nemotron-3-ultra-550b-a55b", "owned_by": "nvidia"}]},
+            )
+        ),
+    )
+
+    await registry.refresh_all()
+    free_models = registry.get_all_free_models()
+    assert len(free_models) == 1
+    assert free_models[0].provider_id == "nvidia"
+    assert len(registry._states["nvidia"].verified_free_models) == 1
+    assert len(registry._states["openrouter"].verified_free_models) == 0
+
+
+@pytest.mark.asyncio
 async def test_cost_guard_blocks_paid_model_and_enforces_quota(test_settings, db_session):
     registry = ModelRegistry(test_settings)
     paid = _model("openrouter", "openai/gpt-4o", FreeEligibilityStatus.PAID, False, 0.005, 0.015)
