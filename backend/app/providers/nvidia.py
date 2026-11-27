@@ -66,6 +66,7 @@ class NVIDIAAdapter(OpenAICompatibleAdapter):
                     "safety",
                     "content-safety",
                     "cosmos",
+                    "ising-calibration",
                 )
             ):
                 continue

@@ -112,20 +112,20 @@ class ProviderAdapter(ABC):
         """Yield normalized streaming chunks for a completion request."""
 
     async def verify_model_working(self, model_id: str) -> bool:
-        """Send a minimal 1-token inference probe to verify a model actually works."""
+        """Send a minimal inference probe to verify a model actually replies cleanly."""
         try:
             res = await asyncio.wait_for(
                 self.create_completion(
                     ProviderCompletionRequest(
                         model_id=model_id,
-                        messages=[{"role": "user", "content": "OK"}],
-                        max_tokens=4,
+                        messages=[{"role": "user", "content": "Reply with one word: OK"}],
+                        max_tokens=256,
                         stream=False,
                     )
                 ),
-                timeout=10.0,
+                timeout=12.0,
             )
-            return res is not None
+            return bool(res and res.content.strip())
         except Exception:
             return False
 
