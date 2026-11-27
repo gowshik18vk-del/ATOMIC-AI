@@ -74,13 +74,14 @@ def canonical_model_key(model: NormalizedModel) -> str:
         slug = slug.split("/", 1)[1]
     slug = _FREE_SUFFIX_RE.sub("", slug)
 
-    # Strip common parameter-count/quantization suffixes for cross-provider matching
+    # Strip common parameter-count/quantization/variant suffixes for cross-provider matching
+    slug = re.sub(r"-(instruct|preview|latest|reasoning)$", "", slug)
     slug = re.sub(r"-(550b-a55b|120b-a12b|30b-a3b|70b|32b|31b|27b|26b|20b|8b|4b)$", "", slug)
-    slug = re.sub(r"-(instruct|preview|latest)$", "", slug)
+    slug = re.sub(r"-(instruct|preview|latest|reasoning)$", "", slug)
     slug_norm = re.sub(r"[^a-z0-9]", "", slug)
 
     name_norm = re.sub(
-        r"(550b|a55b|120b|a12b|30b|a3b|instruct|preview|latest)",
+        r"(550b|a55b|120b|a12b|30b|a3b|instruct|preview|latest|reasoning)",
         "",
         model.model_name.lower(),
     )
