@@ -83,7 +83,11 @@ export function Composer({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) {
+      return;
+    }
+    const isEnter = e.key === "Enter" || e.code === "Enter" || e.keyCode === 13;
+    if (isEnter && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
     }
@@ -251,9 +255,15 @@ export function Composer({
         </div>
       </div>
       <p className="mt-1.5 text-center text-[11px] text-[var(--text-muted)]">
-        {auth?.is_unlimited
-          ? "Owner Unlimited Mode active · Verified free models"
-          : `${auth?.credits_remaining_today?.toLocaleString() ?? "5,000"} / ${auth?.daily_credit_limit?.toLocaleString() ?? "5,000"} daily credits remaining`}
+        {catalogue && catalogue.models.length === 0 ? (
+          <span className="text-[var(--warning)] font-medium">
+            ⚠️ No AI provider keys detected. Set GEMINI_API_KEY in Vercel settings or sign in as Owner.
+          </span>
+        ) : auth?.is_unlimited ? (
+          "Owner Unlimited Mode active · Verified free models"
+        ) : (
+          `${auth?.credits_remaining_today?.toLocaleString() ?? "5,000"} / ${auth?.daily_credit_limit?.toLocaleString() ?? "5,000"} daily credits remaining`
+        )}
       </p>
     </div>
   );

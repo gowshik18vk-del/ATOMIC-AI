@@ -211,7 +211,7 @@ export function MessageList({
       })}
 
       {/* Optimistic pending user prompt when starting a new conversation */}
-      {isStreaming &&
+      {(isStreaming || (error && pendingUserContent)) &&
         pendingUserContent &&
         !messages.some((m) => m.role === "user" && m.content === pendingUserContent) && (
           <div className="flex flex-col items-end">

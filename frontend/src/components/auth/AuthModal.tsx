@@ -267,7 +267,20 @@ export function AuthModal() {
             </div>
 
             {!auth.is_unlimited && !auth.referred_by_code && (
-              <div className="flex items-center gap-2 pt-1">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!referralInput.trim() || applyReferral.isPending) return;
+                  applyReferral.mutate(referralInput.trim(), {
+                    onSuccess: () => {
+                      setReferralInput("");
+                      setFeedback("Referral applied! Upgraded to 10,000 credits/day.");
+                    },
+                    onError: (err) => setFeedback((err as Error).message),
+                  });
+                }}
+                className="flex items-center gap-2 pt-1"
+              >
                 <input
                   type="text"
                   value={referralInput}
@@ -276,22 +289,14 @@ export function AuthModal() {
                   className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-2.5 py-1.5 text-xs focus:border-[var(--accent)] focus:outline-none"
                 />
                 <Button
+                  type="submit"
                   variant="primary"
                   size="sm"
                   disabled={!referralInput.trim() || applyReferral.isPending}
-                  onClick={() =>
-                    applyReferral.mutate(referralInput.trim(), {
-                      onSuccess: () => {
-                        setReferralInput("");
-                        setFeedback("Referral applied! Upgraded to 10,000 credits/day.");
-                      },
-                      onError: (err) => setFeedback((err as Error).message),
-                    })
-                  }
                 >
                   Apply
                 </Button>
-              </div>
+              </form>
             )}
           </div>
         )}
@@ -309,7 +314,24 @@ export function AuthModal() {
                 <span>Owner Sign-In (Unlimited Usage)</span>
               </button>
             ) : (
-              <div className="space-y-2">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!ownerToken.trim() || ownerLogin.isPending) return;
+                  ownerLogin.mutate(
+                    { token: ownerToken.trim() },
+                    {
+                      onSuccess: () => {
+                        setOwnerToken("");
+                        setShowOwnerForm(false);
+                        setFeedback("Signed in as Owner with Unlimited Usage.");
+                      },
+                      onError: (err) => setFeedback((err as Error).message),
+                    }
+                  );
+                }}
+                className="space-y-2"
+              >
                 <input
                   type="password"
                   value={ownerToken}
@@ -318,31 +340,19 @@ export function AuthModal() {
                   className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-3 py-1.5 text-xs focus:border-[var(--accent)] focus:outline-none"
                 />
                 <div className="flex justify-end gap-2">
-                  <Button variant="ghost" size="sm" onClick={() => setShowOwnerForm(false)}>
+                  <Button variant="ghost" size="sm" type="button" onClick={() => setShowOwnerForm(false)}>
                     Cancel
                   </Button>
                   <Button
+                    type="submit"
                     variant="primary"
                     size="sm"
                     disabled={!ownerToken.trim() || ownerLogin.isPending}
-                    onClick={() =>
-                      ownerLogin.mutate(
-                        { token: ownerToken.trim() },
-                        {
-                          onSuccess: () => {
-                            setOwnerToken("");
-                            setShowOwnerForm(false);
-                            setFeedback("Signed in as Owner with Unlimited Usage.");
-                          },
-                          onError: (err) => setFeedback((err as Error).message),
-                        }
-                      )
-                    }
                   >
                     Unlock Unlimited
                   </Button>
                 </div>
-              </div>
+              </form>
             )}
           </div>
         )}

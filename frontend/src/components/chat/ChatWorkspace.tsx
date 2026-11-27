@@ -147,6 +147,14 @@ export function ChatWorkspace() {
     });
   };
 
+  const handleRetry = () => {
+    if (conversationId) {
+      handleRegenerate();
+    } else if (streamState.pendingUserContent) {
+      handleSend(streamState.pendingUserContent);
+    }
+  };
+
   const handleContinue = () => {
     if (!conversationId) return;
     clearError();
@@ -175,7 +183,12 @@ export function ChatWorkspace() {
     (p) => p.id === (conversation?.project_id ?? activeProjectId)
   );
   const messages = conversation?.messages ?? [];
-  const isEmpty = !conversationId && messages.length === 0 && !streamState.isStreaming;
+  const isEmpty =
+    !conversationId &&
+    messages.length === 0 &&
+    !streamState.isStreaming &&
+    !streamState.pendingUserContent &&
+    !streamState.error;
 
   return (
     <div className="flex h-full flex-col">
@@ -283,7 +296,7 @@ export function ChatWorkspace() {
             onEditMessage={handleEditMessage}
             onRegenerate={handleRegenerate}
             onContinue={handleContinue}
-            onRetryAfterError={handleRegenerate}
+            onRetryAfterError={handleRetry}
           />
         )}
 

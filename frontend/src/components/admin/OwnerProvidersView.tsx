@@ -54,7 +54,15 @@ export function OwnerProvidersView() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (token.trim() && !loading) {
+              loadStatuses(false);
+            }
+          }}
+          className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4"
+        >
           <input
             type="password"
             value={token}
@@ -62,16 +70,16 @@ export function OwnerProvidersView() {
             placeholder="Enter OWNER_ADMIN_TOKEN..."
             className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
           />
-          <Button variant="primary" disabled={!token.trim() || loading} onClick={() => loadStatuses(false)}>
+          <Button type="submit" variant="primary" disabled={!token.trim() || loading}>
             Authenticate
           </Button>
           {data && (
-            <Button variant="secondary" disabled={loading} onClick={() => loadStatuses(true)}>
+            <Button type="button" variant="secondary" disabled={loading} onClick={() => loadStatuses(true)}>
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
               Refresh Catalogue
             </Button>
           )}
-        </div>
+        </form>
 
         {error && (
           <div className="rounded-xl border border-[var(--danger)]/30 bg-red-500/5 p-3.5 text-xs text-[var(--danger)]">
