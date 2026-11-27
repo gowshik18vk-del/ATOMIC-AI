@@ -1,0 +1,328 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  Cpu,
+  Eye,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Star,
+  Wrench,
+} from "lucide-react";
+import { useModels, useRefreshModels } from "../../hooks/useModels";
+import { usePreferences, useUpdatePreferences } from "../../hooks/useAppQueries";
+import { cn, formatContextLength } from "../../lib/utils";
+import type { NormalizedModel } from "../../types/api";
+import { Badge, Skeleton } from "../ui/Badge";
+
+interface ModelSelectorProps {
+  value: { provider_id: string; model_id: string };
+  onChange: (next: { provider_id: string; model_id: string }) => void;
+  disabled?: boolean;
+}
+
+export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const { data: catalogue, isLoading, isError, refetch } = useModels();
+  const refreshMutation = useRefreshModels();
+  const { data: prefs } = usePreferences();
+  const updatePrefs = useUpdatePreferences();
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    if (open) document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [open]);
+
+  const freeModels = useMemo(() => {
+    return (catalogue?.models ?? []).filter((m) => m.free_tier_eligible);
+  }, [catalogue]);
+
+  const activeModel = useMemo(() => {
+    if (value.provider_id === "auto" || value.model_id === "auto") return null;
+    return (
+      freeModels.find(
+        (m) => m.provider_id === value.provider_id && m.model_id === value.model_id
+      ) ?? null
+    );
+  }, [freeModels, value]);
+
+  const recentModels = useMemo(() => {
+    const keys = prefs?.recently_used_models ?? [];
+    const mapped: NormalizedModel[] = [];
+    for (const key of keys) {
+      const [pid, mid] = key.split("::");
+      const match = freeModels.find((m) => m.provider_id === pid && m.model_id === mid);
+      if (match) mapped.push(match);
+    }
+    return mapped;
+  }, [freeModels, prefs]);
+
+  const filteredModels = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return freeModels.filter((m) => {
+      if (!q) return true;
+      return m.model_name.toLowerCase().includes(q);
+    });
+  }, [freeModels, search]);
+
+  const buttonLabel =
+    value.model_id === "auto"
+      ? "Auto (Free)"
+      : activeModel?.model_name ?? value.model_id;
+
+  const handleSelect = (provider_id: string, model_id: string) => {
+    onChange({ provider_id, model_id });
+    setOpen(false);
+  };
+
+  const handleSetDefault = (e: React.MouseEvent, provider_id: string, model_id: string) => {
+    e.stopPropagation();
+    updatePrefs.mutate({ default_provider: provider_id, default_model: model_id });
+  };
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="Select AI model"
+        className={cn(
+          "inline-flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer disabled:opacity-50"
+        )}
+      >
+        {value.model_id === "auto" ? (
+          <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+        ) : (
+          <Cpu className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+        )}
+        <span className="max-w-[180px] truncate sm:max-w-[240px]">{buttonLabel}</span>
+        <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+      </button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Model catalogue"
+          className="absolute bottom-full left-0 z-50 mb-2 w-[320px] sm:w-[400px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-lg"
+        >
+          {/* Search + Refresh */}
+          <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] p-2.5">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search free models..."
+                autoFocus
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] py-1.5 pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => refreshMutation.mutate()}
+              disabled={refreshMutation.isPending}
+              title="Refresh verified working models"
+              aria-label="Refresh model catalogue"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <RefreshCw
+                className={cn("h-3.5 w-3.5", refreshMutation.isPending && "animate-spin")}
+              />
+            </button>
+          </div>
+
+          {/* Scrollable List */}
+          <div className="max-h-[340px] overflow-y-auto p-1.5">
+            {/* Auto Option */}
+            <div
+              onClick={() => handleSelect("auto", "auto")}
+              role="option"
+              aria-selected={value.model_id === "auto"}
+              className={cn(
+                "flex items-start justify-between gap-2 rounded-lg p-2.5 text-left transition-colors cursor-pointer",
+                value.model_id === "auto"
+                  ? "bg-[var(--accent-soft)]"
+                  : "hover:bg-[var(--bg-hover)]"
+              )}
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    Auto
+                  </span>
+                  <Badge variant="success">Free</Badge>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                  Automatically selects the best working zero-cost model for your request.
+                </p>
+              </div>
+              {value.model_id === "auto" && (
+                <Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+              )}
+            </div>
+
+            {isLoading && (
+              <div className="space-y-2 p-2">
+                <Skeleton className="h-11 w-full" />
+                <Skeleton className="h-11 w-full" />
+                <Skeleton className="h-11 w-full" />
+              </div>
+            )}
+
+            {isError && (
+              <div className="p-4 text-center text-xs text-[var(--text-secondary)]">
+                <p>Could not load available models.</p>
+                <button
+                  type="button"
+                  onClick={() => refetch()}
+                  className="mt-2 text-[var(--accent)] underline cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {!isLoading && !isError && freeModels.length === 0 && (
+              <div className="p-4 text-center text-xs text-[var(--text-secondary)]">
+                No verified working free models are currently available.
+              </div>
+            )}
+
+            {/* Recently Used */}
+            {!search && recentModels.length > 0 && (
+              <div className="mt-1">
+                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Recently Used
+                </div>
+                {recentModels.map((m) => (
+                  <ModelRow
+                    key={`recent-${m.provider_id}-${m.model_id}`}
+                    model={m}
+                    selected={
+                      value.provider_id === m.provider_id && value.model_id === m.model_id
+                    }
+                    isDefault={
+                      prefs?.default_provider === m.provider_id &&
+                      prefs?.default_model === m.model_id
+                    }
+                    onSelect={() => handleSelect(m.provider_id, m.model_id)}
+                    onSetDefault={(e) => handleSetDefault(e, m.provider_id, m.model_id)}
+                  />
+                ))}
+              </div>
+            )}
+
+            {/* Unified Deduplicated Free Models */}
+            {filteredModels.length > 0 && (
+              <div className="mt-1.5">
+                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Available Free Models
+                </div>
+                {filteredModels.map((m) => (
+                  <ModelRow
+                    key={`${m.provider_id}-${m.model_id}`}
+                    model={m}
+                    selected={
+                      value.provider_id === m.provider_id && value.model_id === m.model_id
+                    }
+                    isDefault={
+                      prefs?.default_provider === m.provider_id &&
+                      prefs?.default_model === m.model_id
+                    }
+                    onSelect={() => handleSelect(m.provider_id, m.model_id)}
+                    onSetDefault={(e) => handleSetDefault(e, m.provider_id, m.model_id)}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
+            <span>Free Mode · 100% verified working</span>
+            <span>{freeModels.length} models</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ModelRow({
+  model,
+  selected,
+  isDefault,
+  onSelect,
+  onSetDefault,
+}: {
+  model: NormalizedModel;
+  selected: boolean;
+  isDefault: boolean;
+  onSelect: () => void;
+  onSetDefault: (e: React.MouseEvent) => void;
+}) {
+  return (
+    <div
+      onClick={onSelect}
+      role="option"
+      aria-selected={selected}
+      className={cn(
+        "group flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer",
+        selected ? "bg-[var(--accent-soft)]" : "hover:bg-[var(--bg-hover)]"
+      )}
+    >
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+            {model.model_name}
+          </span>
+          <Badge variant="success">Free</Badge>
+          {model.context_length && (
+            <Badge variant="neutral">{formatContextLength(model.context_length)}</Badge>
+          )}
+          {model.capabilities.image_input && (
+            <span title="Supports image input" className="text-[var(--text-muted)]">
+              <Eye className="h-3 w-3" />
+            </span>
+          )}
+          {model.capabilities.tool_calling && (
+            <span title="Supports tool calling" className="text-[var(--text-muted)]">
+              <Wrench className="h-3 w-3" />
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          onClick={onSetDefault}
+          title={isDefault ? "Default model" : "Set as default model"}
+          aria-label="Set as default model"
+          className={cn(
+            "rounded p-1 hover:bg-[var(--bg-primary)] cursor-pointer",
+            isDefault
+              ? "text-[var(--accent)]"
+              : "text-[var(--text-muted)] opacity-0 group-hover:opacity-100"
+          )}
+        >
+          <Star className={cn("h-3.5 w-3.5", isDefault && "fill-current")} />
+        </button>
+        {selected && <Check className="h-4 w-4 text-[var(--accent)]" />}
+      </div>
+    </div>
+  );
+}

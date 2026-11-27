@@ -1,0 +1,139 @@
+import re
+
+from app.schemas.models import AvailabilityStatus, FreeEligibilityStatus, NormalizedModel
+
+_VENDOR_PREFIX_RE = re.compile(r"^[A-Za-z0-9 ._-]{2,28}:\s*")
+_FREE_SUFFIX_RE = re.compile(r"(\s*\(free\)\s*|:free\b|\s*\[free\]\s*)", re.IGNORECASE)
+_TOKEN_ALIAS = {
+    "lfm3": "LFM3",
+    "ernie": "ERNIE",
+    "vl": "VL",
+    "xs": "XS",
+    "e4b": "E4B",
+    "a55b": "A55B",
+    "a52b": "A52B",
+    "a12b": "A12B",
+    "a3b": "A3B",
+    "a4b": "A4B",
+    "1t": "1T",
+    "550b": "550B",
+    "120b": "120B",
+    "70b": "70B",
+    "32b": "32B",
+    "31b": "31B",
+    "30b": "30B",
+    "27b": "27B",
+    "26b": "26B",
+    "20b": "20B",
+    "15b": "15B",
+    "8b": "8B",
+    "4b": "4B",
+    "1.7b": "1.7B",
+    "minimax": "MiniMax",
+    "gpt": "GPT",
+    "oss": "OSS",
+    "glm": "GLM",
+}
+
+
+def clean_model_name(raw_name: str, model_id: str = "") -> str:
+    """Return a clean model display name with no provider/vendor prefix or ':free' clutter."""
+    candidate = (raw_name or "").strip()
+    if candidate:
+        candidate = _VENDOR_PREFIX_RE.sub("", candidate).strip()
+        candidate = _FREE_SUFFIX_RE.sub("", candidate).strip()
+        if "/" not in candidate and len(candidate) >= 2:
+            return candidate
+
+    slug = (model_id or candidate).strip()
+    slug = _FREE_SUFFIX_RE.sub("", slug).strip()
+    if "/" in slug:
+        slug = slug.split("/", 1)[1]
+    parts = [p for p in re.split(r"[-_]+", slug) if p]
+    formatted: list[str] = []
+    for part in parts:
+        low = part.lower()
+        if low in _TOKEN_ALIAS:
+            formatted.append(_TOKEN_ALIAS[low])
+        elif re.match(r"^\d+(\.\d+)?$", part):
+            formatted.append(part)
+        elif re.match(r"^v\d", low):
+            formatted.append(low)
+        else:
+            formatted.append(part.capitalize())
+    return " ".join(formatted) if formatted else (raw_name or model_id)
+
+
+def canonical_model_key(model: NormalizedModel) -> str:
+    """
+    Generate a normalized deduplication key so identical underlying models across
+    multiple providers (e.g., Nemotron 3 Ultra on OpenRouter vs NVIDIA) collapse to one entry.
+    """
+    slug = model.model_id.lower()
+    if "/" in slug:
+        slug = slug.split("/", 1)[1]
+    slug = _FREE_SUFFIX_RE.sub("", slug)
+
+    # Strip common parameter-count/quantization suffixes for cross-provider matching
+    slug = re.sub(r"-(550b-a55b|120b-a12b|30b-a3b|70b|32b|31b|27b|26b|20b|8b|4b)$", "", slug)
+    slug = re.sub(r"-(instruct|preview|latest)$", "", slug)
+    slug_norm = re.sub(r"[^a-z0-9]", "", slug)
+
+    name_norm = re.sub(
+        r"(550b|a55b|120b|a12b|30b|a3b|instruct|preview|latest)",
+        "",
+        model.model_name.lower(),
+    )
+    name_norm = re.sub(r"[^a-z0-9]", "", name_norm)
+    return name_norm or slug_norm
+
+
+def is_model_strictly_free(model: NormalizedModel) -> bool:
+    """
+    Strict zero-cost gate used by the catalogue filter, cost guard, and Auto selector.
+    """
+    if model.eligibility_status != FreeEligibilityStatus.VERIFIED_FREE:
+        return False
+    if not model.free_tier_eligible:
+        return False
+    if model.input_price is not None and model.input_price > 0.0:
+        return False
+    if model.output_price is not None and model.output_price > 0.0:
+        return False
+    return True
+
+
+def filter_verified_free_models(models: list[NormalizedModel]) -> list[NormalizedModel]:
+    """Exclude all PAID and UNKNOWN models from user-facing catalogues."""
+    return [m for m in models if is_model_strictly_free(m)]
+
+
+def deduplicate_models(models: list[NormalizedModel]) -> list[NormalizedModel]:
+    """Keep at most one working free instance per unique underlying model."""
+    provider_priority = {"gemini": 5, "groq": 4, "nvidia": 3, "cerebras": 2, "openrouter": 1}
+    chosen: dict[str, NormalizedModel] = {}
+
+    for m in models:
+        if m.availability_status != AvailabilityStatus.AVAILABLE:
+            continue
+        key = canonical_model_key(m)
+        existing = chosen.get(key)
+        if existing is None:
+            chosen[key] = m
+            continue
+
+        # Prefer direct provider, larger context, or cleaner name
+        m_score = (
+            provider_priority.get(m.provider_id, 0),
+            m.context_length or 0,
+            -len(m.model_name),
+        )
+        e_score = (
+            provider_priority.get(existing.provider_id, 0),
+            existing.context_length or 0,
+            -len(existing.model_name),
+        )
+        if m_score > e_score:
+            chosen[key] = m
+
+    return sorted(chosen.values(), key=lambda m: m.model_name.lower())

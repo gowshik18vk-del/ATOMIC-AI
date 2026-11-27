@@ -1,0 +1,87 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api.routes import admin, chat, conversations, health, models, plugins, preferences, projects
+from app.core.config import Settings, get_settings
+from app.core.errors import register_exception_handlers
+from app.core.logging import configure_logging
+from app.db.base import Base
+from app.db.session import SessionLocal, engine
+from app.providers.registry import ModelRegistry
+from app.providers.router import ProviderRouter
+from app.services.chat_service import ChatService
+from app.services.plugin_service import seed_default_plugins
+from app.services.preferences_service import get_or_create_preferences
+
+
+def create_app(custom_settings: Settings | None = None) -> FastAPI:
+    settings = custom_settings or get_settings()
+    configure_logging(debug=settings.debug)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        Base.metadata.create_all(bind=engine)
+        with SessionLocal() as db:
+            get_or_create_preferences(db)
+            seed_default_plugins(db)
+        yield
+
+    app = FastAPI(
+        title=settings.app_name,
+        version="1.0.0",
+        lifespan=lifespan,
+    )
+
+    registry = ModelRegistry(settings)
+    provider_router = ProviderRouter(registry, settings)
+    chat_service = ChatService(registry, provider_router)
+
+    app.state.settings = settings
+    app.state.registry = registry
+    app.state.provider_router = provider_router
+    app.state.chat_service = chat_service
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.middleware("http")
+    async def limit_request_size(request: Request, call_next):
+        content_length = request.headers.get("content-length")
+        if content_length and content_length.isdigit():
+            if int(content_length) > settings.max_request_bytes:
+                return JSONResponse(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    content={
+                        "error": {
+                            "code": "payload_too_large",
+                            "message": "Request payload exceeds maximum allowed size.",
+                            "retryable": False,
+                        }
+                    },
+                )
+        return await call_next(request)
+
+    register_exception_handlers(app)
+
+    api_prefix = "/api"
+    app.include_router(health.router, prefix=api_prefix)
+    app.include_router(models.router, prefix=api_prefix)
+    app.include_router(chat.router, prefix=api_prefix)
+    app.include_router(conversations.router, prefix=api_prefix)
+    app.include_router(projects.router, prefix=api_prefix)
+    app.include_router(preferences.router, prefix=api_prefix)
+    app.include_router(plugins.router, prefix=api_prefix)
+    app.include_router(admin.router, prefix=api_prefix)
+
+    return app
+
+
+app = create_app()

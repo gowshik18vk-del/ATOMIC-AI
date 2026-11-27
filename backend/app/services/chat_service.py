@@ -1,0 +1,424 @@
+import json
+import time
+from collections.abc import AsyncIterator
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from fastapi import status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.errors import AppError
+from app.db.models import Conversation, Message, Project, ProjectFile, UsageLedger
+from app.providers.base import ProviderCompletionRequest
+from app.providers.registry import ModelRegistry
+from app.providers.router import ProviderRouter, RoutedTarget
+from app.schemas.chat import ChatCompletionRequest, ChatCompletionResponse, UsageMetadata
+from app.services.preferences_service import get_or_create_preferences, record_recently_used_model
+
+
+def _build_effective_system_instruction(
+    db: Session,
+    req: ChatCompletionRequest,
+    project_id: Optional[str],
+) -> Optional[str]:
+    prefs = get_or_create_preferences(db)
+    sections: list[str] = []
+
+    if req.system_instruction:
+        sections.append(req.system_instruction.strip())
+    if prefs.custom_instructions.strip():
+        sections.append(f"User Custom Instructions:\n{prefs.custom_instructions.strip()}")
+
+    tone_map = {
+        "professional": "Maintain a clear, composed, and professional tone.",
+        "neutral": "Keep the tone objective, concise, and matter-of-fact.",
+        "friendly": "Use an approachable, warm, and helpful tone.",
+        "technical": "Use precise technical terminology and direct engineering clarity.",
+    }
+    length_map = {
+        "concise": "Prefer brief, focused answers unless detail is explicitly requested.",
+        "balanced": "Provide well-structured responses with balanced depth.",
+        "detailed": "Provide thorough, comprehensive explanations with clear examples.",
+    }
+    if prefs.response_tone in tone_map:
+        sections.append(tone_map[prefs.response_tone])
+    if prefs.response_length in length_map:
+        sections.append(length_map[prefs.response_length])
+
+    if project_id:
+        project = db.get(Project, project_id)
+        if project:
+            if project.instructions.strip():
+                sections.append(f"Project Workspace '{project.name}' Instructions:\n{project.instructions.strip()}")
+            files = db.scalars(
+                select(ProjectFile)
+                .where(ProjectFile.project_id == project.id)
+                .order_by(ProjectFile.created_at.asc())
+            ).all()
+            if files:
+                file_blocks = []
+                for f in files[:8]:
+                    excerpt = f.content_text[:8000]
+                    file_blocks.append(f"### Project File: {f.filename}\n{excerpt}")
+                sections.append("Project Reference Context:\n" + "\n\n".join(file_blocks))
+
+    return "\n\n".join(sections) if sections else None
+
+
+def _derive_title(text: str) -> str:
+    cleaned = " ".join(text.strip().split())
+    if not cleaned:
+        return "New Chat"
+    return (cleaned[:56] + "...") if len(cleaned) > 56 else cleaned
+
+
+def _sse_event(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+class ChatService:
+    """Orchestrates conversation persistence, routing, capability validation, and SSE streaming."""
+
+    def __init__(self, registry: ModelRegistry, router: ProviderRouter) -> None:
+        self.registry = registry
+        self.router = router
+
+    def _prepare_conversation_and_history(
+        self,
+        db: Session,
+        req: ChatCompletionRequest,
+    ) -> tuple[Conversation, Optional[Message], list[dict[str, Any]]]:
+        conv: Optional[Conversation] = None
+        if req.conversation_id:
+            conv = db.get(Conversation, req.conversation_id)
+            if not conv:
+                raise AppError(
+                    code="conversation_not_found",
+                    message="Conversation not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+        else:
+            initial_text = req.prompt or (req.messages[-1].content if req.messages else "New Chat")
+            conv = Conversation(
+                title=_derive_title(initial_text),
+                model_id=req.model_id,
+                provider_id=req.provider_id,
+                project_id=req.project_id,
+            )
+            db.add(conv)
+            db.flush()
+
+        # Update conversation-level active model without altering earlier message attribution
+        conv.model_id = req.model_id
+        conv.provider_id = req.provider_id
+        conv.updated_at = datetime.now(timezone.utc)
+
+        existing_messages = list(
+            db.scalars(
+                select(Message)
+                .where(Message.conversation_id == conv.id)
+                .order_by(Message.created_at.asc())
+            ).all()
+        )
+
+        user_msg: Optional[Message] = None
+        if req.action == "regenerate" and existing_messages:
+            # Remove trailing assistant message if regenerating
+            if existing_messages[-1].role == "assistant":
+                last_assistant = existing_messages.pop()
+                db.delete(last_assistant)
+        elif req.action == "edit" and req.target_message_id and req.prompt:
+            # Update target user message and truncate subsequent turns
+            idx = next(
+                (i for i, m in enumerate(existing_messages) if m.id == req.target_message_id),
+                None,
+            )
+            if idx is None:
+                raise AppError(
+                    code="message_not_found",
+                    message="Target message for edit was not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            existing_messages[idx].content = req.prompt
+            for tail_msg in existing_messages[idx + 1 :]:
+                db.delete(tail_msg)
+            existing_messages = existing_messages[: idx + 1]
+            user_msg = existing_messages[idx]
+        elif req.action == "continue" and existing_messages:
+            # Append continuation instruction cleanly for the model without creating duplicate user turn
+            pass
+        elif req.prompt is not None and req.prompt.strip():
+            attachments_json = (
+                [a.model_dump(exclude_none=True) for a in req.attachments]
+                if req.attachments
+                else None
+            )
+            user_msg = Message(
+                conversation_id=conv.id,
+                role="user",
+                content=req.prompt,
+                attachments=attachments_json,
+            )
+            db.add(user_msg)
+            db.flush()
+            existing_messages.append(user_msg)
+            if len(existing_messages) == 1 and conv.title == "New Chat":
+                conv.title = _derive_title(req.prompt)
+
+        db.commit()
+
+        history: list[dict[str, Any]] = []
+        if existing_messages:
+            for m in existing_messages:
+                history.append(
+                    {
+                        "role": m.role,
+                        "content": m.content,
+                        "attachments": m.attachments or [],
+                    }
+                )
+            if req.action == "continue":
+                history.append(
+                    {
+                        "role": "user",
+                        "content": "Please continue directly from where your previous response stopped.",
+                        "attachments": [],
+                    }
+                )
+        elif req.messages:
+            history = [m.model_dump() for m in req.messages]
+
+        if not history:
+            raise AppError(
+                code="empty_prompt",
+                message="Please enter a message before sending.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return conv, user_msg, history
+
+    def _validate_capabilities(self, target: RoutedTarget, req: ChatCompletionRequest, history: list[dict[str, Any]]) -> None:
+        has_images = any(
+            att.get("data_url") and str(att.get("mime_type", "")).startswith("image/")
+            for msg in history
+            for att in (msg.get("attachments") or [])
+        )
+        if has_images and not target.model.capabilities.image_input:
+            raise AppError(
+                code="unsupported_capability",
+                message=f"{target.model.model_name} does not support image inputs. Switch to a vision-capable free model or remove the image.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+                provider_id=target.model.provider_id,
+            )
+        if req.response_format_json and not target.model.capabilities.structured_json:
+            raise AppError(
+                code="unsupported_capability",
+                message=f"{target.model.model_name} does not advertise structured JSON output mode.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+                provider_id=target.model.provider_id,
+            )
+
+    def _build_provider_request(
+        self,
+        db: Session,
+        target: RoutedTarget,
+        req: ChatCompletionRequest,
+        conv: Conversation,
+        history: list[dict[str, Any]],
+        stream: bool,
+    ) -> ProviderCompletionRequest:
+        system_instruction = _build_effective_system_instruction(db, req, conv.project_id)
+        supported = set(target.model.supported_parameters or [])
+        temperature = req.temperature
+        max_tokens = req.max_tokens
+        if supported and "temperature" not in supported and target.model.provider_id == "openrouter":
+            temperature = None
+        if max_tokens is not None and target.model.context_length and max_tokens > target.model.context_length:
+            max_tokens = min(max_tokens, max(256, target.model.context_length // 2))
+
+        return ProviderCompletionRequest(
+            model_id=target.model.model_id,
+            messages=history,
+            system_instruction=system_instruction,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            response_format_json=req.response_format_json,
+            stream=stream,
+        )
+
+    def _persist_assistant_message_and_usage(
+        self,
+        db: Session,
+        conv: Conversation,
+        target: RoutedTarget,
+        content: str,
+        usage: UsageMetadata,
+        latency_ms: int,
+        client_id: str,
+        error_message: Optional[str] = None,
+    ) -> Message:
+        assistant_msg = Message(
+            conversation_id=conv.id,
+            role="assistant",
+            content=content,
+            model_id=target.model.model_id,
+            provider_id=target.model.provider_id,
+            token_usage=usage.model_dump(),
+            error_message=error_message,
+        )
+        conv.updated_at = datetime.now(timezone.utc)
+        db.add(assistant_msg)
+
+        ledger = UsageLedger(
+            client_id=client_id,
+            provider_id=target.model.provider_id,
+            model_id=target.model.model_id,
+            prompt_tokens=usage.prompt_tokens,
+            completion_tokens=usage.completion_tokens,
+            total_tokens=usage.total_tokens or (usage.prompt_tokens + usage.completion_tokens),
+            latency_ms=latency_ms,
+        )
+        db.add(ledger)
+        db.commit()
+        db.refresh(assistant_msg)
+        record_recently_used_model(db, target.model.provider_id, target.model.model_id)
+        self.registry.record_latency(target.model.provider_id, latency_ms)
+        return assistant_msg
+
+    async def complete_once(
+        self,
+        db: Session,
+        req: ChatCompletionRequest,
+        client_id: str = "anonymous",
+    ) -> ChatCompletionResponse:
+        conv, _user_msg, history = self._prepare_conversation_and_history(db, req)
+        prompt_chars = sum(len(m.get("content", "")) for m in history)
+        target = await self.router.resolve_and_guard(req, db, estimated_prompt_chars=prompt_chars)
+        self._validate_capabilities(target, req, history)
+        provider_req = self._build_provider_request(db, target, req, conv, history, stream=False)
+
+        started = time.monotonic()
+        result = await target.adapter.create_completion(provider_req)
+        latency_ms = int((time.monotonic() - started) * 1000)
+
+        assistant_msg = self._persist_assistant_message_and_usage(
+            db, conv, target, result.content, result.usage, latency_ms, client_id
+        )
+        return ChatCompletionResponse(
+            conversation_id=conv.id,
+            message_id=assistant_msg.id,
+            provider_id=target.model.provider_id,
+            provider_name=target.model.provider_name,
+            model_id=target.model.model_id,
+            model_name=target.model.model_name,
+            content=result.content,
+            usage=result.usage,
+            latency_ms=latency_ms,
+            auto_selected=target.auto_selected,
+            auto_reason=target.auto_reason,
+        )
+
+    async def stream_events(
+        self,
+        db: Session,
+        req: ChatCompletionRequest,
+        client_id: str = "anonymous",
+    ) -> AsyncIterator[str]:
+        try:
+            conv, user_msg, history = self._prepare_conversation_and_history(db, req)
+            prompt_chars = sum(len(m.get("content", "")) for m in history)
+            target = await self.router.resolve_and_guard(req, db, estimated_prompt_chars=prompt_chars)
+            self._validate_capabilities(target, req, history)
+            provider_req = self._build_provider_request(db, target, req, conv, history, stream=True)
+        except AppError as exc:
+            yield _sse_event("error", exc.to_dict()["error"])
+            return
+
+        yield _sse_event(
+            "meta",
+            {
+                "conversation_id": conv.id,
+                "conversation_title": conv.title,
+                "user_message_id": user_msg.id if user_msg else None,
+                "provider_id": target.model.provider_id,
+                "provider_name": target.model.provider_name,
+                "model_id": target.model.model_id,
+                "model_name": target.model.model_name,
+                "auto_selected": target.auto_selected,
+                "auto_reason": target.auto_reason,
+            },
+        )
+
+        started = time.monotonic()
+        accumulated: list[str] = []
+        final_usage = UsageMetadata()
+
+        try:
+            async for chunk in target.adapter.stream_completion(provider_req):
+                if chunk.delta_text:
+                    accumulated.append(chunk.delta_text)
+                    yield _sse_event("delta", {"text": chunk.delta_text})
+                if chunk.usage:
+                    final_usage = chunk.usage
+                if chunk.done:
+                    break
+
+            latency_ms = int((time.monotonic() - started) * 1000)
+            full_text = "".join(accumulated)
+            assistant_msg = self._persist_assistant_message_and_usage(
+                db, conv, target, full_text, final_usage, latency_ms, client_id
+            )
+            yield _sse_event(
+                "done",
+                {
+                    "conversation_id": conv.id,
+                    "message_id": assistant_msg.id,
+                    "provider_id": target.model.provider_id,
+                    "provider_name": target.model.provider_name,
+                    "model_id": target.model.model_id,
+                    "model_name": target.model.model_name,
+                    "usage": final_usage.model_dump(),
+                    "latency_ms": latency_ms,
+                },
+            )
+        except AppError as exc:
+            if exc.code == "provider_rate_limited":
+                self.registry.mark_provider_rate_limited(target.model.provider_id, exc.message)
+            partial_text = "".join(accumulated)
+            if partial_text:
+                latency_ms = int((time.monotonic() - started) * 1000)
+                self._persist_assistant_message_and_usage(
+                    db,
+                    conv,
+                    target,
+                    partial_text,
+                    final_usage,
+                    latency_ms,
+                    client_id,
+                    error_message=exc.message,
+                )
+            yield _sse_event("error", exc.to_dict()["error"])
+        except Exception:
+            partial_text = "".join(accumulated)
+            if partial_text:
+                latency_ms = int((time.monotonic() - started) * 1000)
+                self._persist_assistant_message_and_usage(
+                    db,
+                    conv,
+                    target,
+                    partial_text,
+                    final_usage,
+                    latency_ms,
+                    client_id,
+                    error_message="Stream interrupted unexpectedly.",
+                )
+            yield _sse_event(
+                "error",
+                {
+                    "code": "stream_interrupted",
+                    "message": "The response stream was interrupted. You can retry or continue.",
+                    "provider_id": target.model.provider_id,
+                    "retryable": True,
+                },
+            )
