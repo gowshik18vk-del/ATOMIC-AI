@@ -74,6 +74,8 @@ class QuotaGuard:
     def check_user_credits(self, db: Session, user: UserAccount, needed_credits: int) -> None:
         if user.is_unlimited or user.is_owner:
             return
+        if needed_credits <= 0:
+            return
         used = self.get_user_credits_used_today(db, user.id)
         if used + needed_credits > user.daily_credit_limit:
             remaining = max(0, user.daily_credit_limit - used)
@@ -82,7 +84,7 @@ class QuotaGuard:
                 message=(
                     f"Daily credit limit reached ({used}/{user.daily_credit_limit} credits used, "
                     f"{remaining} remaining, {needed_credits} needed). "
-                    "Use a lighter model, redeem a friend referral code for 10,000/day, or try again tomorrow."
+                    "Use ATOMIC AI for free (0 credits), redeem a friend referral code for 10,000/day, or try again tomorrow."
                 ),
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 retryable=False,

@@ -145,6 +145,13 @@ def assign_model_credit_metadata(model: NormalizedModel) -> NormalizedModel:
     mid = model.model_id.lower()
     mname = model.model_name.lower()
 
+    # ATOMIC AI is 100% free with 0 credits charged
+    if model.model_name.strip().lower() == "atomic ai" or mid == "gemini-3-flash-preview":
+        model.credit_multiplier = 0.0
+        model.credit_cost = 0
+        model.recommended_task = "flagship"
+        return model
+
     is_coding_or_flagship_2x = any(
         k in mid or k in mname
         for k in (
@@ -175,8 +182,6 @@ def assign_model_credit_metadata(model: NormalizedModel) -> NormalizedModel:
         model.recommended_task = "deep_research"
     elif "gemini-3.5-flash-lite" in mid or "gemini-3.1-flash-lite" in mid:
         model.recommended_task = "speed"
-    elif model.model_name == "Atomic AI":
-        model.recommended_task = "flagship"
     else:
         model.recommended_task = None
 
@@ -185,6 +190,13 @@ def assign_model_credit_metadata(model: NormalizedModel) -> NormalizedModel:
 
 def compute_effective_credits(model: NormalizedModel, reasoning_mode: str = "standard") -> int:
     """Calculate total credits for a turn based on model tier and Max/Ultra Max mode."""
-    base = model.credit_cost or 60
+    if (
+        model.model_name.strip().lower() == "atomic ai"
+        or model.model_id.lower() == "gemini-3-flash-preview"
+        or model.credit_cost == 0
+    ):
+        return 0
+
+    base = model.credit_cost if model.credit_cost is not None else 60
     mode_mult = {"standard": 1.0, "max": 1.5, "ultra_max": 2.0}.get(reasoning_mode, 1.0)
     return max(10, int(round(base * mode_mult)))

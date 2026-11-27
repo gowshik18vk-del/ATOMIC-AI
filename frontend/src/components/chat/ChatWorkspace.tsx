@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useParams } from "react-router-dom";
-import { ArrowDown, Download, Folder, Trash2 } from "lucide-react";
+import { ArrowDown, Download, Folder, LogIn, Trash2, User } from "lucide-react";
 import {
   useClearConversation,
   useConversation,
   useUpdateConversation,
 } from "../../hooks/useConversations";
 import { useChatStream } from "../../hooks/useChatStream";
-import { usePreferences, useProjects } from "../../hooks/useAppQueries";
+import { useAuthStatus, usePreferences, useProjects } from "../../hooks/useAppQueries";
 import { apiClient } from "../../lib/api-client";
 import { useAppStore } from "../../store/useAppStore";
 import type { AttachmentItem } from "../../types/api";
@@ -32,9 +32,11 @@ export function ChatWorkspace() {
     setSelectedModel,
     activeProjectId,
     reasoningMode,
+    setAuthModalOpen,
   } = useAppStore();
 
   const { data: conversation } = useConversation(conversationId);
+  const { data: auth } = useAuthStatus();
   const { data: prefs } = usePreferences();
   const { data: projects } = useProjects();
   const updateConversation = useUpdateConversation();
@@ -191,28 +193,51 @@ export function ChatWorkspace() {
           )}
         </div>
 
-        {conversationId && (
-          <div className="flex items-center gap-1">
+        <div className="flex items-center gap-2">
+          {conversationId && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleExport}
+                title="Export conversation JSON"
+                aria-label="Export conversation"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <Download className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => clearConversation.mutate(conversationId)}
+                title="Clear messages"
+                aria-label="Clear messages"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Direct Sign-In / Account Access Header Button */}
+          {(!auth || auth.auth_provider === "guest" || !auth.email) ? (
             <button
               type="button"
-              onClick={handleExport}
-              title="Export conversation JSON"
-              aria-label="Export conversation"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+              onClick={() => setAuthModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <Download className="h-4 w-4" />
+              <LogIn className="h-3.5 w-3.5" />
+              <span>Sign In</span>
             </button>
+          ) : (
             <button
               type="button"
-              onClick={() => clearConversation.mutate(conversationId)}
-              title="Clear messages"
-              aria-label="Clear messages"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
+              onClick={() => setAuthModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <Trash2 className="h-4 w-4" />
+              <User className="h-3.5 w-3.5" />
+              <span className="max-w-[120px] truncate">{auth.name}</span>
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </header>
 
       {/* Main Message Area */}

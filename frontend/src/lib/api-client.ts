@@ -85,6 +85,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const apiClient = {
   // Auth & Credits
   getMe: () => request<AuthStatus>("/auth/me"),
+  loginDirect: (payload: { email: string; name?: string; password?: string }) =>
+    request<AuthSessionResponse>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   loginWithGoogle: (credential: string) =>
     request<AuthSessionResponse>("/auth/google", {
       method: "POST",

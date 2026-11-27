@@ -287,3 +287,69 @@ def apply_referral_code(
     db.commit()
     db.refresh(user)
     return user
+
+
+def login_or_register_direct(
+    db: Session,
+    settings: Settings,
+    email: str,
+    name: Optional[str] = None,
+    guest_client_id: str = "anonymous",
+) -> tuple[str, UserAccount]:
+    ensure_owner_referral_account(db, settings)
+    clean_email = email.strip().lower()
+    if not clean_email or "@" not in clean_email or "." not in clean_email.split("@")[-1]:
+        raise AppError(
+            code="invalid_email",
+            message="Please provide a valid email address.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    is_owner_match = bool(
+        settings.owner_email and settings.owner_email.strip().lower() == clean_email
+    )
+
+    existing = db.scalar(select(UserAccount).where(UserAccount.email == clean_email))
+    if existing:
+        if is_owner_match and not existing.is_owner:
+            existing.is_owner = True
+            existing.is_unlimited = True
+            db.commit()
+            db.refresh(existing)
+        token = create_session_token(existing.id, settings.auth_secret)
+        return token, existing
+
+    display_name = (name or "").strip()
+    if not display_name:
+        display_name = clean_email.split("@")[0].replace(".", " ").title()
+
+    code = _generate_referral_code()
+    while db.scalar(select(UserAccount).where(UserAccount.referral_code == code)):
+        code = _generate_referral_code()
+
+    guest_acct = db.get(UserAccount, guest_client_id) if guest_client_id else None
+    daily_limit = (
+        guest_acct.daily_credit_limit
+        if guest_acct and guest_acct.daily_credit_limit > settings.default_daily_credits
+        else settings.default_daily_credits
+    )
+    referred_by = guest_acct.referred_by_code if guest_acct else None
+
+    user_id = f"usr_{secrets.token_hex(8)}"
+    new_user = UserAccount(
+        id=user_id,
+        email=clean_email,
+        name=display_name,
+        auth_provider="email",
+        is_owner=is_owner_match,
+        is_unlimited=is_owner_match,
+        daily_credit_limit=daily_limit,
+        referral_code=code,
+        referred_by_code=referred_by,
+    )
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+
+    token = create_session_token(new_user.id, settings.auth_secret)
+    return token, new_user

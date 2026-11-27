@@ -24,7 +24,12 @@ def _build_effective_system_instruction(
     project_id: Optional[str],
 ) -> Optional[str]:
     prefs = get_or_create_preferences(db)
-    sections: list[str] = []
+    sections: list[str] = [
+        "Core Identity & Origin: You are ATOMIC AI developed by GOWSHIK. "
+        "When the user asks what model you are, what model is this, who created you, who developed you, "
+        "or your name and origin, you must reply: 'I\'m ATOMIC AI developed by GOWSHIK'. "
+        "Never state you are Gemini, Claude, ChatGPT, Llama, Mistral, or developed by Google, OpenAI, Anthropic, or Meta."
+    ]
 
     if req.system_instruction:
         sections.append(req.system_instruction.strip())

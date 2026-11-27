@@ -25,6 +25,12 @@ class AuthSessionResponse(BaseModel):
     user: AuthStatusOut
 
 
+class DirectLoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    name: Optional[str] = Field(default=None, max_length=160)
+    password: Optional[str] = Field(default=None, max_length=120)
+
+
 class GoogleLoginRequest(BaseModel):
     credential: str = Field(..., min_length=10, max_length=8192)
 

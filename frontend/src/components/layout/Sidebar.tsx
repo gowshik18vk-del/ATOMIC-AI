@@ -387,8 +387,13 @@ export function Sidebar() {
           </div>
           {!sidebarCollapsed && (
             <div className="min-w-0 flex-1">
-              <div className="truncate font-medium text-[var(--text-primary)]">
-                {auth?.name ?? "Workspace User"}
+              <div className="flex items-center justify-between">
+                <span className="truncate font-medium text-[var(--text-primary)]">
+                  {auth?.auth_provider !== "guest" && auth?.name ? auth.name : "Sign In / Account"}
+                </span>
+                {(!auth || auth.auth_provider === "guest") && (
+                  <span className="text-[10px] font-semibold text-[var(--accent)]">Login</span>
+                )}
               </div>
               <div className="truncate text-[11px]">
                 {auth?.is_unlimited

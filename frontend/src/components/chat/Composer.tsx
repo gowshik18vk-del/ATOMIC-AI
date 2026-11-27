@@ -54,9 +54,13 @@ export function Composer({
   const supportsImages =
     selectedModel.model_id === "auto" || Boolean(activeModelMeta?.capabilities.image_input);
 
-  const baseCost = activeModelMeta?.credit_cost ?? 60;
+  const isFreeModel =
+    activeModelMeta?.credit_cost === 0 ||
+    activeModelMeta?.model_name === "Atomic AI" ||
+    selectedModel.model_id === "gemini-3-flash-preview";
+  const baseCost = isFreeModel ? 0 : (activeModelMeta?.credit_cost ?? 60);
   const activeModeMeta = MODE_OPTIONS.find((m) => m.id === reasoningMode) ?? MODE_OPTIONS[0];
-  const estimatedCredits = Math.round(baseCost * activeModeMeta.mult);
+  const estimatedCredits = isFreeModel ? 0 : Math.round(baseCost * activeModeMeta.mult);
 
   useEffect(() => {
     if (initialText) setText(initialText);
@@ -216,6 +220,8 @@ export function Composer({
             <span className="hidden text-[11px] text-[var(--text-muted)] sm:inline">
               {auth?.is_unlimited
                 ? "Unlimited"
+                : isFreeModel
+                ? "Free · 0 cr"
                 : `~${estimatedCredits} cr`}
               {text.length > 0 ? ` · ${tokenEstimate} tok` : ""}
             </span>

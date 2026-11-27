@@ -23,7 +23,7 @@ interface ModelSelectorProps {
 }
 
 const TASK_LABELS: Record<string, string> = {
-  flagship: "Atomic AI",
+  flagship: "Atomic AI · Free",
   coding: "Coding · 2x",
   deep_research: "Deep Research",
   speed: "Speed",
@@ -295,8 +295,18 @@ function ModelRow({
           <span className="truncate text-xs font-medium text-[var(--text-primary)]">
             {model.model_name}
           </span>
-          <Badge variant={model.credit_multiplier >= 2 ? "accent" : "neutral"}>
-            {model.credit_cost} cr{model.credit_multiplier >= 2 ? " · 2x" : ""}
+          <Badge
+            variant={
+              model.credit_cost === 0
+                ? "success"
+                : model.credit_multiplier >= 2
+                ? "accent"
+                : "neutral"
+            }
+          >
+            {model.credit_cost === 0
+              ? "Free · 0 cr"
+              : `${model.credit_cost} cr${model.credit_multiplier >= 2 ? " · 2x" : ""}`}
           </Badge>
           {taskLabel && <Badge variant="success">{taskLabel}</Badge>}
           {model.context_length && (

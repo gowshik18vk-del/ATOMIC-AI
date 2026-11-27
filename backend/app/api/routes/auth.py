@@ -8,6 +8,7 @@ from app.db.session import get_db
 from app.schemas.auth import (
     AuthSessionResponse,
     AuthStatusOut,
+    DirectLoginRequest,
     GoogleLoginRequest,
     OwnerLoginRequest,
     ReferralApplyRequest,
@@ -24,6 +25,22 @@ def get_me(
     settings: Settings = Depends(get_app_settings),
 ) -> AuthStatusOut:
     return auth_service.to_auth_status(db, user, settings)
+
+
+@router.post("/login", response_model=AuthSessionResponse)
+def direct_login(
+    payload: DirectLoginRequest,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    client_id: str = Depends(get_client_id),
+) -> AuthSessionResponse:
+    token, user = auth_service.login_or_register_direct(
+        db, settings, email=payload.email, name=payload.name, guest_client_id=client_id
+    )
+    return AuthSessionResponse(
+        token=token,
+        user=auth_service.to_auth_status(db, user, settings),
+    )
 
 
 @router.post("/google", response_model=AuthSessionResponse)

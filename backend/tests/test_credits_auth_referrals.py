@@ -49,8 +49,8 @@ def test_credits_5000_default_referral_10000_2x_coding_and_owner_unlimited(api_c
         free_tier_eligible=True,
         eligibility_status=FreeEligibilityStatus.VERIFIED_FREE,
         availability_status=AvailabilityStatus.AVAILABLE,
-        credit_cost=60,
-        credit_multiplier=1.0,
+        credit_cost=0,
+        credit_multiplier=0.0,
         recommended_task="flagship",
         last_verified_at=now,
     )
@@ -135,7 +135,22 @@ def test_credits_5000_default_referral_10000_2x_coding_and_owner_unlimited(api_c
     assert ref.json()["daily_credit_limit"] == 10000
     assert ref.json()["credits_remaining_today"] == 10000 - 240
 
-    # 4. Owner sign-in grants Unlimited Usage (0 credits charged)
+    # 4. Atomic AI is completely free (0 credits charged for guest even in Max mode)
+    guest_atomic = api_client.post(
+        "/api/chat/completions",
+        headers={"X-Client-Id": "friend-1"},
+        json={
+            "provider_id": "gemini",
+            "model_id": "gemini-3-flash-preview",
+            "prompt": "Hello Atomic AI",
+            "reasoning_mode": "max",
+            "stream": False,
+        },
+    )
+    assert guest_atomic.status_code == 200
+    assert guest_atomic.json()["credits_charged"] == 0
+
+    # 5. Owner sign-in grants Unlimited Usage (0 credits charged)
     owner_login = api_client.post(
         "/api/auth/owner",
         json={"token": "owner-secret-token-123"},
@@ -158,3 +173,39 @@ def test_credits_5000_default_referral_10000_2x_coding_and_owner_unlimited(api_c
     assert owner_chat.status_code == 200
     assert owner_chat.json()["model_name"] == "Atomic AI"
     assert owner_chat.json()["credits_charged"] == 0
+
+
+def test_direct_email_login_and_atomic_ai_identity(api_client, db_session):
+    # Direct login creates new account with 5000 credits
+    res = api_client.post(
+        "/api/auth/login",
+        json={"email": "student@example.com", "name": "Gowshik Fan"},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert "token" in data
+    assert data["user"]["email"] == "student@example.com"
+    assert data["user"]["name"] == "Gowshik Fan"
+    assert data["user"]["daily_credit_limit"] == 5000
+    assert data["user"]["referral_code"].startswith("ATOMIC-")
+
+    # Repeat login with same email returns existing account
+    res2 = api_client.post(
+        "/api/auth/login",
+        json={"email": "student@example.com"},
+    )
+    assert res2.status_code == 200
+    assert res2.json()["user"]["user_id"] == data["user"]["user_id"]
+
+    # Verify identity system prompt contains "I'm ATOMIC AI developed by GOWSHIK"
+    from app.schemas.chat import ChatCompletionRequest
+    from app.services.chat_service import _build_effective_system_instruction
+
+    req = ChatCompletionRequest(
+        prompt="what model are you",
+        model_id="gemini-3-flash-preview",
+        provider_id="gemini",
+    )
+    sys_instruction = _build_effective_system_instruction(db_session, req, None)
+    assert sys_instruction is not None
+    assert "I'm ATOMIC AI developed by GOWSHIK" in sys_instruction

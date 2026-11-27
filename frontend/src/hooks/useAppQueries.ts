@@ -10,6 +10,18 @@ export function useAuthStatus() {
   });
 }
 
+export function useDirectLogin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { email: string; name?: string; password?: string }) =>
+      apiClient.loginDirect(payload),
+    onSuccess: (res) => {
+      setStoredSessionToken(res.token);
+      qc.setQueryData(["auth"], res.user);
+    },
+  });
+}
+
 export function useGoogleLogin() {
   const qc = useQueryClient();
   return useMutation({

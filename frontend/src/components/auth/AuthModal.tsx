@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Gift, Infinity as InfinityIcon, LogOut, ShieldCheck, X } from "lucide-react";
+import { Check, Copy, Gift, Infinity as InfinityIcon, LogIn, LogOut, Mail, ShieldCheck, X } from "lucide-react";
 import {
   useApplyReferral,
   useAuthStatus,
+  useDirectLogin,
   useGoogleLogin,
   useOwnerLogin,
 } from "../../hooks/useAppQueries";
@@ -34,8 +35,11 @@ export function AuthModal() {
   const googleLogin = useGoogleLogin();
   const ownerLogin = useOwnerLogin();
   const applyReferral = useApplyReferral();
+  const directLogin = useDirectLogin();
   const qc = useQueryClient();
 
+  const [emailInput, setEmailInput] = useState("");
+  const [nameInput, setNameInput] = useState("");
   const [referralInput, setReferralInput] = useState("");
   const [ownerToken, setOwnerToken] = useState("");
   const [showOwnerForm, setShowOwnerForm] = useState(false);
@@ -163,6 +167,60 @@ export function AuthModal() {
               </div>
             )}
           </div>
+        )}
+
+        {/* Direct Email Sign-In / Register */}
+        {(!auth || auth.auth_provider === "guest" || !auth.email) && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!emailInput.trim() || directLogin.isPending) return;
+              directLogin.mutate(
+                { email: emailInput.trim(), name: nameInput.trim() || undefined },
+                {
+                  onSuccess: () => {
+                    setFeedback("Signed in successfully!");
+                    setEmailInput("");
+                    setNameInput("");
+                  },
+                  onError: (err) => setFeedback((err as Error).message),
+                }
+              );
+            }}
+            className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-3.5"
+          >
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+              <Mail className="h-4 w-4 text-[var(--accent)]" />
+              <span>Direct Sign-In or Register</span>
+            </div>
+            <div className="space-y-2">
+              <input
+                type="email"
+                required
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                placeholder="Enter your email (e.g. user@example.com)"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+              />
+              <input
+                type="text"
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                placeholder="Your name (optional)"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={!emailInput.trim() || directLogin.isPending}
+              className="w-full justify-center"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              <span>{directLogin.isPending ? "Signing in..." : "Continue with Email"}</span>
+            </Button>
+          </form>
         )}
 
         {/* Google Login */}
