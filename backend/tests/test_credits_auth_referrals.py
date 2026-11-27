@@ -1,8 +1,5 @@
 from datetime import datetime, timezone
 
-import httpx
-
-from app.core.config import Settings
 from app.providers.gemini import GeminiAdapter
 from app.schemas.models import (
     AvailabilityStatus,

@@ -77,15 +77,28 @@ class Settings(BaseSettings):
     request_timeout_seconds: float = Field(default=60.0, ge=5.0)
 
     @model_validator(mode="after")
-    def _configure_serverless_sqlite(self) -> "Settings":
+    def _configure_database_url(self) -> "Settings":
         # Vercel's filesystem is read-only outside /tmp
         if os.environ.get("VERCEL") and self.database_url == "sqlite:///./atomic_ai.db":
             self.database_url = "sqlite:////tmp/atomic_ai.db"
+        # Normalize standard PostgreSQL URLs to use installed psycopg (v3) driver
+        if self.database_url.startswith("postgres://"):
+            self.database_url = "postgresql+psycopg://" + self.database_url[len("postgres://"):]
+        elif self.database_url.startswith("postgresql://"):
+            self.database_url = "postgresql+psycopg://" + self.database_url[len("postgresql://"):]
         return self
 
     @property
     def cors_origin_list(self) -> List[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        origins = [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        if os.environ.get("VERCEL"):
+            for env_key in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+                host = (os.environ.get(env_key) or "").strip()
+                if host:
+                    origin = host if host.startswith(("http://", "https://")) else f"https://{host}"
+                    if origin not in origins:
+                        origins.append(origin)
+        return origins
 
     @staticmethod
     def parse_csv_set(raw: str) -> set[str]:
@@ -109,6 +122,7 @@ class Settings(BaseSettings):
             self.groq_api_key,
             self.cerebras_api_key,
             self.owner_admin_token,
+            self.auth_secret,
         ]
         return [s.strip() for s in secrets if s and len(s.strip()) >= 6]
 

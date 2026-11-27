@@ -7,9 +7,14 @@ from app.core.config import get_settings
 
 
 def _build_engine(database_url: str):
-    connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
-    engine = create_engine(database_url, connect_args=connect_args, future=True)
-    if database_url.startswith("sqlite"):
+    is_sqlite = database_url.startswith("sqlite")
+    connect_args = {"check_same_thread": False} if is_sqlite else {}
+    engine_kwargs = {"connect_args": connect_args, "future": True}
+    if not is_sqlite:
+        engine_kwargs["pool_pre_ping"] = True
+        engine_kwargs["pool_recycle"] = 300
+    engine = create_engine(database_url, **engine_kwargs)
+    if is_sqlite:
 
         @event.listens_for(engine, "connect")
         def _enable_sqlite_fk(dbapi_connection, _connection_record):

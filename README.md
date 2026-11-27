@@ -112,16 +112,21 @@ npm run build
 
 ## Deploying to Vercel
 
-This repository is pre-configured for **Vercel** via `vercel.json`, `api/index.py`, `requirements.txt`, and `.vercelignore`.
+This repository is configured for **Vercel Services** via `vercel.json` (plus `backend/pyproject.toml`), deploying two coordinated services behind one domain:
+
+- **`frontend`** (`frontend/`, Vite + React SPA): Serves the UI at `/` with SPA fallback to `index.html`.
+- **`backend`** (`backend/`, FastAPI `app.main:app`): Serves all `/api/*` endpoints as Python serverless functions (`maxDuration: 60`s for streaming). Note that `backend/app/` is the Python package inside `backend/`—not a separate service.
 
 1. Open [Vercel](https://vercel.com/new) and import the `gowshik18vk-del/ATOMIC-AI` GitHub repository (leave Root Directory as `./`).
 2. Add the following **Server-Side Environment Variables** in Vercel Project Settings:
-   - `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY` (and optionally `GROQ_API_KEY`, `CEREBRAS_API_KEY`)
-   - `NVIDIA_FREE_TIER_VERIFIED=true` (if using NVIDIA developer free tier)
-   - `GEMINI_VERIFIED_FREE_MODELS=gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3-flash-preview,gemini-3.1-flash-lite-preview,gemini-flash-latest,gemini-flash-lite-latest,gemma-4-31b-it,gemma-4-26b-a4b-it`
-   - `OWNER_ADMIN_TOKEN` (strong random secret for `/owner/providers` and `/api/admin/*`)
-   - `DATABASE_URL` (recommended: managed PostgreSQL URL such as Neon/Supabase; if omitted, Vercel falls back to ephemeral `/tmp/atomic_ai.db` SQLite storage)
-3. Click **Deploy**.
+   - `DATABASE_URL` (recommended: managed PostgreSQL URL such as Neon/Supabase, e.g. `postgresql://...`; if omitted, Vercel falls back to ephemeral `/tmp/atomic_ai.db` SQLite storage)
+   - `OWNER_ADMIN_TOKEN` (strong random secret for `/owner/providers`, owner login, and `/api/admin/*`)
+   - `AUTH_SECRET` (strong random secret for signing user session tokens)
+   - `OWNER_EMAIL` (optional owner email for Google Sign-In auto-elevation)
+   - `GOOGLE_CLIENT_ID` (optional Google OAuth client ID for Google Sign-In)
+   - `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY` (configure any providers you want active)
+   - `NVIDIA_FREE_TIER_VERIFIED=true` / `GROQ_FREE_TIER_ENABLED=true` (matching your provider entitlements)
+3. Click **Deploy**. All browser requests use same-origin `/api/*` paths routed internally by `vercel.json`.
 
 ---
 

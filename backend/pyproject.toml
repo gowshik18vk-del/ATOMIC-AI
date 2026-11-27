@@ -2,7 +2,7 @@
 name = "atomic-ai-backend"
 version = "0.1.0"
 description = "ATOMIC AI Multi-Provider Conversational Platform Backend"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.15"
 dependencies = [
     "fastapi>=0.115.0,<1.0.0",
     "uvicorn[standard]>=0.32.0,<1.0.0",
@@ -13,6 +13,7 @@ dependencies = [
     "httpx>=0.27.2,<1.0.0",
     "python-dotenv>=1.0.1,<2.0.0",
     "python-multipart>=0.0.12,<1.0.0",
+    "psycopg[binary]>=3.2.0,<4.0.0",
 ]
 
 [project.optional-dependencies]
@@ -41,3 +42,6 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "B"]
 ignore = ["E501", "B008"]
+
+[tool.vercel]
+entrypoint = "app.main:app"

@@ -15,7 +15,7 @@ import type {
   UserPreferences,
 } from "../types/api";
 
-const API_BASE = "/api";
+const API_BASE = (import.meta.env.VITE_API_BASE_URL?.trim() || "/api").replace(/\/+$/, "");
 const SESSION_TOKEN_KEY = "atomic_ai_session_token";
 
 export function getStoredSessionToken(): string | null {
