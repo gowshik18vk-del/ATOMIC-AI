@@ -1,9 +1,11 @@
 from contextlib import asynccontextmanager
 import os
+from pathlib import Path
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import admin, chat, conversations, health, models, plugins, preferences, projects
 from app.core.config import Settings, get_settings
@@ -87,6 +89,33 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.include_router(preferences.router, prefix=api_prefix)
     app.include_router(plugins.router, prefix=api_prefix)
     app.include_router(admin.router, prefix=api_prefix)
+
+    # Serve built Vite frontend locally as a single origin when not running on Vercel
+    dist_dir = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+    if not os.environ.get("VERCEL") and dist_dir.is_dir():
+        assets_dir = dist_dir / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        index_html = dist_dir / "index.html"
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def serve_spa(full_path: str):
+            if full_path.startswith("api/") or full_path == "api":
+                return JSONResponse(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    content={
+                        "error": {
+                            "code": "not_found",
+                            "message": "API endpoint not found.",
+                            "retryable": False,
+                        }
+                    },
+                )
+            candidate = dist_dir / full_path
+            if full_path and candidate.is_file():
+                return FileResponse(str(candidate))
+            return FileResponse(str(index_html))
 
     return app
 
