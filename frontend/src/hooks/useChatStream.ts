@@ -56,9 +56,7 @@ export function useChatStream() {
       modelId: string;
       prompt?: string;
       attachments?: AttachmentItem[];
-      temperature?: number;
-      maxTokens?: number | null;
-      jsonMode?: boolean;
+      reasoningMode?: "standard" | "max" | "ultra_max";
       taskCategory?: string;
       action?: "send" | "regenerate" | "continue" | "edit";
       targetMessageId?: string;
@@ -89,9 +87,7 @@ export function useChatStream() {
             model_id: params.modelId,
             prompt: params.prompt ?? null,
             attachments: params.attachments ?? null,
-            temperature: params.temperature,
-            max_tokens: params.maxTokens ?? null,
-            response_format_json: params.jsonMode ?? false,
+            reasoning_mode: params.reasoningMode ?? "standard",
             task_category: params.taskCategory ?? null,
             action: params.action ?? "send",
             target_message_id: params.targetMessageId ?? null,
@@ -129,6 +125,7 @@ export function useChatStream() {
               qc.invalidateQueries({ queryKey: ["conversations"] });
               qc.invalidateQueries({ queryKey: ["conversation", done.conversation_id] });
               qc.invalidateQueries({ queryKey: ["preferences"] });
+              qc.invalidateQueries({ queryKey: ["auth"] });
             },
             onError: (err) => {
               setStreamState((s) => ({

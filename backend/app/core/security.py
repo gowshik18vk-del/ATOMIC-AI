@@ -1,4 +1,7 @@
+import base64
+import hashlib
 import hmac
+import json
 import time
 from collections import defaultdict, deque
 from threading import Lock
@@ -56,3 +59,27 @@ def verify_owner_admin(token: Optional[str], settings: Settings) -> None:
             message="Owner authorization is required for this endpoint.",
             status_code=status.HTTP_403_FORBIDDEN,
         )
+
+
+def create_session_token(user_id: str, secret: str, ttl_seconds: int = 86400 * 30) -> str:
+    payload = {"sub": user_id, "exp": int(time.time()) + ttl_seconds}
+    raw = base64.urlsafe_b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+    sig = hmac.new(secret.encode("utf-8"), raw.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{raw}.{sig}"
+
+
+def verify_session_token(token: str, secret: str) -> Optional[str]:
+    if not token or "." not in token:
+        return None
+    try:
+        raw, sig = token.rsplit(".", 1)
+        expected = hmac.new(secret.encode("utf-8"), raw.encode("ascii"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        payload = json.loads(base64.urlsafe_b64decode(raw.encode("ascii")).decode("utf-8"))
+        if int(payload.get("exp", 0)) < int(time.time()):
+            return None
+        sub = payload.get("sub")
+        return str(sub) if sub else None
+    except Exception:
+        return None

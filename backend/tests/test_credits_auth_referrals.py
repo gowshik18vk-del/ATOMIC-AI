@@ -1,0 +1,163 @@
+from datetime import datetime, timezone
+
+import httpx
+
+from app.core.config import Settings
+from app.providers.gemini import GeminiAdapter
+from app.schemas.models import (
+    AvailabilityStatus,
+    FreeEligibilityStatus,
+    ModelCapabilities,
+    NormalizedModel,
+)
+from tests.conftest import json_response, make_mock_client
+
+
+async def test_gemini_3_flash_preview_renamed_to_atomic_ai(test_settings):
+    adapter = GeminiAdapter(
+        test_settings,
+        client=make_mock_client(
+            lambda _r: json_response(
+                200,
+                {
+                    "models": [
+                        {
+                            "name": "models/gemini-3-flash-preview",
+                            "displayName": "Gemini 3 Flash Preview",
+                            "supportedGenerationMethods": ["generateContent"],
+                        }
+                    ]
+                },
+            )
+        ),
+    )
+    test_settings.gemini_verified_free_models = "gemini-3-flash-preview"
+    models = await adapter.list_models()
+    assert len(models) == 1
+    assert models[0].model_name == "Atomic AI"
+
+
+def test_credits_5000_default_referral_10000_2x_coding_and_owner_unlimited(api_client):
+    registry = api_client.app.state.registry
+    now = datetime.now(timezone.utc)
+
+    atomic_model = NormalizedModel(
+        model_id="gemini-3-flash-preview",
+        model_name="Atomic AI",
+        provider_id="gemini",
+        provider_name="Google Gemini",
+        input_price=0.0,
+        output_price=0.0,
+        capabilities=ModelCapabilities(text_generation=True, streaming=True),
+        free_tier_eligible=True,
+        eligibility_status=FreeEligibilityStatus.VERIFIED_FREE,
+        availability_status=AvailabilityStatus.AVAILABLE,
+        credit_cost=60,
+        credit_multiplier=1.0,
+        recommended_task="flagship",
+        last_verified_at=now,
+    )
+    coding_model = NormalizedModel(
+        model_id="mistralai/mistral-large-4-1t-a52b",
+        model_name="Mistral Large 4 1T A52B",
+        provider_id="nvidia",
+        provider_name="NVIDIA NIM",
+        input_price=0.0,
+        output_price=0.0,
+        capabilities=ModelCapabilities(text_generation=True, streaming=True),
+        free_tier_eligible=True,
+        eligibility_status=FreeEligibilityStatus.VERIFIED_FREE,
+        availability_status=AvailabilityStatus.AVAILABLE,
+        credit_cost=120,
+        credit_multiplier=2.0,
+        recommended_task="coding",
+        last_verified_at=now,
+    )
+
+    registry._states["gemini"].connection_status = "connected"
+    registry._states["gemini"].discovered_models = [atomic_model]
+    registry._states["gemini"].verified_free_models = [atomic_model]
+    registry._states["nvidia"].connection_status = "connected"
+    registry._states["nvidia"].discovered_models = [coding_model]
+    registry._states["nvidia"].verified_free_models = [coding_model]
+    registry._last_refreshed_at = now
+    registry._last_refresh_monotonic = 10**12
+
+    registry.set_injected_client(
+        "gemini",
+        make_mock_client(
+            lambda _r: json_response(
+                200,
+                {
+                    "candidates": [{"content": {"parts": [{"text": "OK"}]}}],
+                    "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 2, "totalTokenCount": 5},
+                },
+            )
+        ),
+    )
+    registry.set_injected_client(
+        "nvidia",
+        make_mock_client(
+            lambda _r: json_response(
+                200,
+                {
+                    "choices": [{"message": {"content": "def f(): pass"}}],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
+                },
+            )
+        ),
+    )
+
+    # 1. Guest starts with 5,000 credits/day
+    me = api_client.get("/api/auth/me", headers={"X-Client-Id": "friend-1"}).json()
+    assert me["daily_credit_limit"] == 5000
+    assert me["credits_remaining_today"] == 5000
+
+    # 2. Coding model (2x = 120 cr) in Ultra Max (2x) charges 240 credits
+    chat_res = api_client.post(
+        "/api/chat/completions",
+        headers={"X-Client-Id": "friend-1"},
+        json={
+            "provider_id": "nvidia",
+            "model_id": "mistralai/mistral-large-4-1t-a52b",
+            "prompt": "Write python",
+            "reasoning_mode": "ultra_max",
+            "stream": False,
+        },
+    )
+    assert chat_res.status_code == 200
+    assert chat_res.json()["credits_charged"] == 240
+
+    # 3. Redeeming owner referral code upgrades friend to 10,000 credits/day
+    ref = api_client.post(
+        "/api/auth/referral",
+        headers={"X-Client-Id": "friend-1"},
+        json={"code": "ATOMIC-10K"},
+    )
+    assert ref.status_code == 200
+    assert ref.json()["daily_credit_limit"] == 10000
+    assert ref.json()["credits_remaining_today"] == 10000 - 240
+
+    # 4. Owner sign-in grants Unlimited Usage (0 credits charged)
+    owner_login = api_client.post(
+        "/api/auth/owner",
+        json={"token": "owner-secret-token-123"},
+    )
+    assert owner_login.status_code == 200
+    owner_token = owner_login.json()["token"]
+    assert owner_login.json()["user"]["is_unlimited"] is True
+
+    owner_chat = api_client.post(
+        "/api/chat/completions",
+        headers={"Authorization": f"Bearer {owner_token}"},
+        json={
+            "provider_id": "gemini",
+            "model_id": "gemini-3-flash-preview",
+            "prompt": "Hi",
+            "reasoning_mode": "max",
+            "stream": False,
+        },
+    )
+    assert owner_chat.status_code == 200
+    assert owner_chat.json()["model_name"] == "Atomic AI"
+    assert owner_chat.json()["credits_charged"] == 0

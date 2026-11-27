@@ -138,3 +138,53 @@ def deduplicate_models(models: list[NormalizedModel]) -> list[NormalizedModel]:
             chosen[key] = m
 
     return sorted(chosen.values(), key=lambda m: m.model_name.lower())
+
+
+def assign_model_credit_metadata(model: NormalizedModel) -> NormalizedModel:
+    """Assign reasonable per-request credit cost, 2x coding tier, and task tag."""
+    mid = model.model_id.lower()
+    mname = model.model_name.lower()
+
+    is_coding_or_flagship_2x = any(
+        k in mid or k in mname
+        for k in (
+            "mistral-large",
+            "nemotron-3-ultra",
+            "nemotron-3.5-super",
+            "nemotron-3.5-lightning",
+            "nemotron-3-nano-omni",
+            "gpt-oss-120b",
+            "llama-3.3-70b",
+        )
+    )
+    is_lite = any(k in mid or k in mname for k in ("flash-lite", "lfm-3", "bolt-e4b", "laguna"))
+
+    if is_coding_or_flagship_2x:
+        model.credit_multiplier = 2.0
+        model.credit_cost = 120
+    elif is_lite:
+        model.credit_multiplier = 1.0
+        model.credit_cost = 40
+    else:
+        model.credit_multiplier = 1.0
+        model.credit_cost = 60
+
+    if "mistral-large" in mid:
+        model.recommended_task = "coding"
+    elif "nemotron-3-ultra" in mid:
+        model.recommended_task = "deep_research"
+    elif "gemini-3.5-flash-lite" in mid or "gemini-3.1-flash-lite" in mid:
+        model.recommended_task = "speed"
+    elif model.model_name == "Atomic AI":
+        model.recommended_task = "flagship"
+    else:
+        model.recommended_task = None
+
+    return model
+
+
+def compute_effective_credits(model: NormalizedModel, reasoning_mode: str = "standard") -> int:
+    """Calculate total credits for a turn based on model tier and Max/Ultra Max mode."""
+    base = model.credit_cost or 60
+    mode_mult = {"standard": 1.0, "max": 1.5, "ultra_max": 2.0}.get(reasoning_mode, 1.0)
+    return max(10, int(round(base * mode_mult)))

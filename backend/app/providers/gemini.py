@@ -146,11 +146,16 @@ class GeminiAdapter(ProviderAdapter):
             context_length = int(input_limit) if isinstance(input_limit, int) and input_limit > 0 else None
             is_free = eligibility == FreeEligibilityStatus.VERIFIED_FREE
             is_gemini_family = model_id.startswith("gemini-")
+            display_name = (
+                "Atomic AI"
+                if model_id == "gemini-3-flash-preview"
+                else clean_model_name(str(raw.get("displayName") or model_id), model_id)
+            )
 
             normalized.append(
                 NormalizedModel(
                     model_id=model_id,
-                    model_name=clean_model_name(str(raw.get("displayName") or model_id), model_id),
+                    model_name=display_name,
                     provider_id=self.provider_id,
                     provider_name=self.provider_name,
                     description=str(raw.get("description") or ""),

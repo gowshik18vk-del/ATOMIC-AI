@@ -1,11 +1,15 @@
 from typing import Optional
 
 from fastapi import Depends, Header, Request
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.security import rate_limiter, verify_owner_admin
+from app.db.models import UserAccount
+from app.db.session import get_db
 from app.providers.registry import ModelRegistry
 from app.providers.router import ProviderRouter
+from app.services.auth_service import resolve_user_from_request
 from app.services.chat_service import ChatService
 
 
@@ -48,3 +52,12 @@ def require_owner_admin(
     settings: Settings = Depends(get_app_settings),
 ) -> None:
     verify_owner_admin(x_owner_token, settings)
+
+
+def get_current_user(
+    authorization: Optional[str] = Header(default=None, alias="Authorization"),
+    client_id: str = Depends(get_client_id),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> UserAccount:
+    return resolve_user_from_request(db, settings, authorization, client_id)

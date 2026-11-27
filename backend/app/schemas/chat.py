@@ -28,6 +28,7 @@ class ChatCompletionRequest(BaseModel):
     temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     max_tokens: Optional[int] = Field(default=None, ge=1, le=128_000)
     response_format_json: bool = False
+    reasoning_mode: Literal["standard", "max", "ultra_max"] = "standard"
     stream: bool = True
     task_category: Optional[str] = Field(default=None, max_length=64)
     action: Literal["send", "regenerate", "continue", "edit"] = "send"
@@ -50,6 +51,7 @@ class ChatCompletionResponse(BaseModel):
     content: str
     usage: UsageMetadata = Field(default_factory=UsageMetadata)
     latency_ms: Optional[int] = None
+    credits_charged: int = 0
     auto_selected: bool = False
     auto_reason: Optional[str] = None
     metadata: dict[str, Any] = Field(default_factory=dict)

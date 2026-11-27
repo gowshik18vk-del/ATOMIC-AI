@@ -1,4 +1,6 @@
 import type {
+  AuthSessionResponse,
+  AuthStatus,
   Conversation,
   ConversationDetail,
   ConversationSearchHit,
@@ -14,13 +16,23 @@ import type {
 } from "../types/api";
 
 const API_BASE = "/api";
+const SESSION_TOKEN_KEY = "atomic_ai_session_token";
+
+export function getStoredSessionToken(): string | null {
+  return localStorage.getItem(SESSION_TOKEN_KEY);
+}
+
+export function setStoredSessionToken(token: string | null): void {
+  if (token) localStorage.setItem(SESSION_TOKEN_KEY, token);
+  else localStorage.removeItem(SESSION_TOKEN_KEY);
+}
 
 function getClientId(): string {
   const key = "atomic_ai_client_id";
-  let existing = sessionStorage.getItem(key);
+  let existing = localStorage.getItem(key);
   if (!existing) {
     existing = crypto.randomUUID ? crypto.randomUUID() : `client-${Date.now()}`;
-    sessionStorage.setItem(key, existing);
+    localStorage.setItem(key, existing);
   }
   return existing;
 }
@@ -39,6 +51,10 @@ export class ApiRequestError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set("X-Client-Id", getClientId());
+  const sessionToken = getStoredSessionToken();
+  if (sessionToken && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${sessionToken}`);
+  }
   if (init?.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -67,6 +83,24 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const apiClient = {
+  // Auth & Credits
+  getMe: () => request<AuthStatus>("/auth/me"),
+  loginWithGoogle: (credential: string) =>
+    request<AuthSessionResponse>("/auth/google", {
+      method: "POST",
+      body: JSON.stringify({ credential }),
+    }),
+  loginAsOwner: (payload: { token: string; email?: string; name?: string }) =>
+    request<AuthSessionResponse>("/auth/owner", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  applyReferral: (code: string) =>
+    request<AuthStatus>("/auth/referral", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    }),
+
   // Models
   getModels: () => request<ModelsCatalogueResponse>("/models"),
   refreshModels: () => request<ModelsCatalogueResponse>("/models/refresh", { method: "POST" }),
@@ -169,12 +203,17 @@ export async function streamChatCompletion(
   handlers: StreamHandlers,
   signal: AbortSignal
 ): Promise<void> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Client-Id": getClientId(),
+  };
+  const sessionToken = getStoredSessionToken();
+  if (sessionToken) {
+    headers["Authorization"] = `Bearer ${sessionToken}`;
+  }
   const res = await fetch(`${API_BASE}/chat/completions`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Client-Id": getClientId(),
-    },
+    headers,
     body: JSON.stringify({ ...payload, stream: true }),
     signal,
   });

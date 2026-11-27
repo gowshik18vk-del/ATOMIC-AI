@@ -4,14 +4,15 @@ import {
   FileText,
   Image as ImageIcon,
   Paperclip,
-  SlidersHorizontal,
   Square,
   X,
+  Zap,
 } from "lucide-react";
+import { useAuthStatus } from "../../hooks/useAppQueries";
 import { useModels } from "../../hooks/useModels";
 import { useAppStore } from "../../store/useAppStore";
 import { cn, estimateTokens } from "../../lib/utils";
-import type { AttachmentItem } from "../../types/api";
+import type { AttachmentItem, ReasoningMode } from "../../types/api";
 import { ModelSelector } from "./ModelSelector";
 
 interface ComposerProps {
@@ -23,6 +24,12 @@ interface ComposerProps {
   initialText?: string;
 }
 
+const MODE_OPTIONS: { id: ReasoningMode; label: string; mult: number; title: string }[] = [
+  { id: "standard", label: "Standard", mult: 1.0, title: "Balanced speed & depth (1x credits)" },
+  { id: "max", label: "Max", mult: 1.5, title: "Deeper analysis & longer output (1.5x credits)" },
+  { id: "ultra_max", label: "Ultra Max", mult: 2.0, title: "Maximum rigor & reasoning (2x credits)" },
+];
+
 export function Composer({
   isStreaming,
   onSend,
@@ -33,13 +40,12 @@ export function Composer({
 }: ComposerProps) {
   const [text, setText] = useState(initialText);
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
-  const [toolsOpen, setToolsOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { temperature, maxTokens, jsonMode, setTemperature, setMaxTokens, setJsonMode } =
-    useAppStore();
+  const { reasoningMode, setReasoningMode } = useAppStore();
   const { data: catalogue } = useModels();
+  const { data: auth } = useAuthStatus();
 
   const activeModelMeta = (catalogue?.models ?? []).find(
     (m) =>
@@ -47,8 +53,10 @@ export function Composer({
   );
   const supportsImages =
     selectedModel.model_id === "auto" || Boolean(activeModelMeta?.capabilities.image_input);
-  const supportsJson =
-    selectedModel.model_id === "auto" || Boolean(activeModelMeta?.capabilities.structured_json);
+
+  const baseCost = activeModelMeta?.credit_cost ?? 60;
+  const activeModeMeta = MODE_OPTIONS.find((m) => m.id === reasoningMode) ?? MODE_OPTIONS[0];
+  const estimatedCredits = Math.round(baseCost * activeModeMeta.mult);
 
   useEffect(() => {
     if (initialText) setText(initialText);
@@ -146,7 +154,7 @@ export function Composer({
 
         {/* Bottom Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <input
               ref={fileInputRef}
               type="file"
@@ -161,7 +169,7 @@ export function Composer({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              title={supportsImages ? "Attach file or image" : "Attach text or code file (selected model does not support images)"}
+              title={supportsImages ? "Attach file or image" : "Attach text or code file"}
               aria-label="Attach file"
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
             >
@@ -174,101 +182,43 @@ export function Composer({
               disabled={isStreaming}
             />
 
-            {/* Tools / Generation Parameters Popover */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setToolsOpen((o) => !o)}
-                aria-expanded={toolsOpen}
-                aria-label="Generation tools and parameters"
-                className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer",
-                  (jsonMode || temperature !== 0.7 || maxTokens !== null) &&
-                    "bg-[var(--accent-soft)] text-[var(--accent-text)]"
-                )}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Tools</span>
-              </button>
-
-              {toolsOpen && (
-                <div className="absolute bottom-full left-0 z-40 mb-2 w-72 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 shadow-lg">
-                  <div className="mb-3 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[var(--text-primary)]">
-                      Model Parameters
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setToolsOpen(false)}
-                      className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="space-y-3 text-xs">
-                    <div>
-                      <div className="mb-1 flex justify-between text-[var(--text-secondary)]">
-                        <span>Temperature</span>
-                        <span className="font-mono">{temperature.toFixed(1)}</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0"
-                        max="1.5"
-                        step="0.1"
-                        value={temperature}
-                        onChange={(e) => setTemperature(parseFloat(e.target.value))}
-                        className="w-full accent-[var(--accent)]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="mb-1 block text-[var(--text-secondary)]">
-                        Max Output Tokens (optional)
-                      </label>
-                      <input
-                        type="number"
-                        min={64}
-                        max={32768}
-                        placeholder="Provider default"
-                        value={maxTokens ?? ""}
-                        onChange={(e) =>
-                          setMaxTokens(e.target.value ? Number(e.target.value) : null)
-                        }
-                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-2.5 py-1.5 text-xs focus:border-[var(--accent)] focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between pt-1">
-                      <div>
-                        <div className="font-medium text-[var(--text-primary)]">JSON Output Mode</div>
-                        <div className="text-[11px] text-[var(--text-muted)]">
-                          {supportsJson
-                            ? "Enforce structured JSON response"
-                            : "Not supported by selected model"}
-                        </div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        disabled={!supportsJson}
-                        checked={supportsJson && jsonMode}
-                        onChange={(e) => setJsonMode(e.target.checked)}
-                        className="h-4 w-4 accent-[var(--accent)]"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
+            {/* Standard / Max / Ultra Max Mode Effect */}
+            <div
+              role="group"
+              aria-label="Model effort mode"
+              className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-0.5"
+            >
+              {MODE_OPTIONS.map((mode) => {
+                const active = reasoningMode === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    disabled={isStreaming}
+                    title={mode.title}
+                    onClick={() => setReasoningMode(mode.id)}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50",
+                      active
+                        ? "bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    )}
+                  >
+                    {mode.id !== "standard" && <Zap className="h-3 w-3" />}
+                    <span>{mode.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           <div className="flex items-center gap-2.5">
-            {text.length > 0 && (
-              <span className="hidden text-[11px] text-[var(--text-muted)] sm:inline">
-                {text.length} chars · ~{tokenEstimate} tokens
-              </span>
-            )}
+            <span className="hidden text-[11px] text-[var(--text-muted)] sm:inline">
+              {auth?.is_unlimited
+                ? "Unlimited"
+                : `~${estimatedCredits} cr`}
+              {text.length > 0 ? ` · ${tokenEstimate} tok` : ""}
+            </span>
 
             {isStreaming ? (
               <button
@@ -295,7 +245,9 @@ export function Composer({
         </div>
       </div>
       <p className="mt-1.5 text-center text-[11px] text-[var(--text-muted)]">
-        ATOMIC AI enforces zero-cost model routing. Verify important code and facts.
+        {auth?.is_unlimited
+          ? "Owner Unlimited Mode active · Verified free models"
+          : `${auth?.credits_remaining_today?.toLocaleString() ?? "5,000"} / ${auth?.daily_credit_limit?.toLocaleString() ?? "5,000"} daily credits remaining`}
       </p>
     </div>
   );

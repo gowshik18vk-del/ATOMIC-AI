@@ -25,6 +25,10 @@ describe("Composer and ChatWorkspace", () => {
     );
 
     const user = userEvent.setup();
+    expect(screen.queryByRole("button", { name: /generation tools/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Max$/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Ultra Max/i })).toBeInTheDocument();
+
     const input = screen.getByPlaceholderText(/message atomic ai/i);
     await user.type(input, "Hello world");
     await user.click(screen.getByRole("button", { name: /send message/i }));

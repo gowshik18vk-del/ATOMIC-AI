@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { ReasoningMode } from "../types/api";
 
 interface SelectedModelRef {
   provider_id: string;
@@ -10,23 +11,21 @@ interface AppState {
   sidebarCollapsed: boolean;
   mobileSidebarOpen: boolean;
   searchOpen: boolean;
+  authModalOpen: boolean;
   theme: "light" | "dark" | "system";
   selectedModel: SelectedModelRef;
   activeProjectId: string | null;
-  temperature: number;
-  maxTokens: number | null;
-  jsonMode: boolean;
+  reasoningMode: ReasoningMode;
 
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebar: () => void;
   setMobileSidebarOpen: (open: boolean) => void;
   setSearchOpen: (open: boolean) => void;
+  setAuthModalOpen: (open: boolean) => void;
   setTheme: (theme: "light" | "dark" | "system") => void;
   setSelectedModel: (model: SelectedModelRef) => void;
   setActiveProjectId: (projectId: string | null) => void;
-  setTemperature: (temp: number) => void;
-  setMaxTokens: (tokens: number | null) => void;
-  setJsonMode: (enabled: boolean) => void;
+  setReasoningMode: (mode: ReasoningMode) => void;
 }
 
 export const useAppStore = create<AppState>()(
@@ -35,23 +34,21 @@ export const useAppStore = create<AppState>()(
       sidebarCollapsed: false,
       mobileSidebarOpen: false,
       searchOpen: false,
+      authModalOpen: false,
       theme: "system",
       selectedModel: { provider_id: "auto", model_id: "auto" },
       activeProjectId: null,
-      temperature: 0.7,
-      maxTokens: null,
-      jsonMode: false,
+      reasoningMode: "standard",
 
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
       setSearchOpen: (searchOpen) => set({ searchOpen }),
+      setAuthModalOpen: (authModalOpen) => set({ authModalOpen }),
       setTheme: (theme) => set({ theme }),
       setSelectedModel: (selectedModel) => set({ selectedModel }),
       setActiveProjectId: (activeProjectId) => set({ activeProjectId }),
-      setTemperature: (temperature) => set({ temperature }),
-      setMaxTokens: (maxTokens) => set({ maxTokens }),
-      setJsonMode: (jsonMode) => set({ jsonMode }),
+      setReasoningMode: (reasoningMode) => set({ reasoningMode }),
     }),
     {
       name: "atomic-ai-ui-state",
@@ -59,7 +56,7 @@ export const useAppStore = create<AppState>()(
         sidebarCollapsed: state.sidebarCollapsed,
         theme: state.theme,
         selectedModel: state.selectedModel,
-        temperature: state.temperature,
+        reasoningMode: state.reasoningMode,
       }),
     }
   )

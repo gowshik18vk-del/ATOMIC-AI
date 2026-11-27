@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import admin, chat, conversations, health, models, plugins, preferences, projects
+from app.api.routes import admin, auth, chat, conversations, health, models, plugins, preferences, projects
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
@@ -15,6 +15,7 @@ from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.providers.registry import ModelRegistry
 from app.providers.router import ProviderRouter
+from app.services.auth_service import ensure_owner_referral_account
 from app.services.chat_service import ChatService
 from app.services.plugin_service import seed_default_plugins
 from app.services.preferences_service import get_or_create_preferences
@@ -29,6 +30,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         with SessionLocal() as db:
             get_or_create_preferences(db)
             seed_default_plugins(db)
+            ensure_owner_referral_account(db, settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -36,6 +38,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         with SessionLocal() as db:
             get_or_create_preferences(db)
             seed_default_plugins(db)
+            ensure_owner_referral_account(db, settings)
         yield
 
     app = FastAPI(
@@ -82,6 +85,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     api_prefix = "/api"
     app.include_router(health.router, prefix=api_prefix)
+    app.include_router(auth.router, prefix=api_prefix)
     app.include_router(models.router, prefix=api_prefix)
     app.include_router(chat.router, prefix=api_prefix)
     app.include_router(conversations.router, prefix=api_prefix)

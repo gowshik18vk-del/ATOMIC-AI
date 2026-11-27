@@ -1,12 +1,29 @@
 import { useEffect, type ReactNode } from "react";
-import { usePreferences } from "../../hooks/useAppQueries";
+import { useApplyReferral, usePreferences } from "../../hooks/useAppQueries";
 import { useAppStore } from "../../store/useAppStore";
+import { AuthModal } from "../auth/AuthModal";
 import { SearchDialog } from "../search/SearchDialog";
 import { Sidebar } from "./Sidebar";
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { theme, setTheme, setSearchOpen } = useAppStore();
   const { data: prefs } = usePreferences();
+  const applyReferral = useApplyReferral();
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const refCode = params.get("ref");
+    if (refCode && refCode.trim()) {
+      applyReferral.mutate(refCode.trim(), {
+        onSettled: () => {
+          params.delete("ref");
+          const qs = params.toString();
+          const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`;
+          window.history.replaceState({}, "", cleanUrl);
+        },
+      });
+    }
+  }, []);
 
   useEffect(() => {
     if (prefs?.theme) {
@@ -46,6 +63,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Sidebar />
       <main className="min-w-0 flex-1 overflow-hidden">{children}</main>
       <SearchDialog />
+      <AuthModal />
     </div>
   );
 }

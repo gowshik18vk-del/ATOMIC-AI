@@ -11,6 +11,30 @@ export interface ModelCapabilities {
   reasoning: boolean;
 }
 
+export type ReasoningMode = "standard" | "max" | "ultra_max";
+
+export interface AuthStatus {
+  user_id: string;
+  name: string;
+  email: string | null;
+  avatar_url: string | null;
+  auth_provider: string;
+  is_owner: boolean;
+  is_unlimited: boolean;
+  daily_credit_limit: number;
+  credits_used_today: number;
+  credits_remaining_today: number | null;
+  referral_code: string;
+  referred_by_code: string | null;
+  google_login_enabled: boolean;
+  google_client_id: string | null;
+}
+
+export interface AuthSessionResponse {
+  token: string;
+  user: AuthStatus;
+}
+
 export interface NormalizedModel {
   model_id: string;
   model_name: string;
@@ -28,6 +52,9 @@ export interface NormalizedModel {
   eligibility_reason: string;
   availability_status: AvailabilityStatus;
   supported_parameters: string[];
+  credit_cost: number;
+  credit_multiplier: number;
+  recommended_task: string | null;
   last_verified_at: string;
 }
 

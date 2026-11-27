@@ -23,6 +23,7 @@ import {
   useDeleteConversation,
   useUpdateConversation,
 } from "../../hooks/useConversations";
+import { useAuthStatus } from "../../hooks/useAppQueries";
 import { cn, groupConversationsByDate } from "../../lib/utils";
 import { useAppStore } from "../../store/useAppStore";
 import type { Conversation } from "../../types/api";
@@ -36,8 +37,10 @@ export function Sidebar() {
     mobileSidebarOpen,
     setMobileSidebarOpen,
     setSearchOpen,
+    setAuthModalOpen,
     setActiveProjectId,
   } = useAppStore();
+  const { data: auth } = useAuthStatus();
 
   const [sectionTab, setSectionTab] = useState<"recent" | "starred" | "archived">("recent");
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
@@ -374,17 +377,27 @@ export function Sidebar() {
           <Settings className="h-4 w-4 shrink-0" />
           {!sidebarCollapsed && <span>Settings</span>}
         </NavLink>
-        <div className="flex items-center gap-2.5 px-2.5 py-1.5 text-xs text-[var(--text-muted)]">
+        <button
+          type="button"
+          onClick={() => setAuthModalOpen(true)}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
+        >
           <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--bg-hover)] text-[var(--text-primary)]">
             <User className="h-3.5 w-3.5" />
           </div>
           {!sidebarCollapsed && (
-            <div className="min-w-0">
-              <div className="truncate font-medium text-[var(--text-primary)]">Workspace User</div>
-              <div className="truncate text-[11px]">Zero-Cost Gateway</div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-medium text-[var(--text-primary)]">
+                {auth?.name ?? "Workspace User"}
+              </div>
+              <div className="truncate text-[11px]">
+                {auth?.is_unlimited
+                  ? "Owner · Unlimited"
+                  : `${(auth?.credits_remaining_today ?? 5000).toLocaleString()} / ${(auth?.daily_credit_limit ?? 5000).toLocaleString()} cr`}
+              </div>
             </div>
           )}
-        </div>
+        </button>
       </div>
     </aside>
   );

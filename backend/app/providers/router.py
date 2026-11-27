@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.errors import AppError
-from app.db.models import UsageLedger
+from app.db.models import UsageLedger, UserAccount
 from app.providers.base import ProviderAdapter
-from app.providers.eligibility import is_model_strictly_free
+from app.providers.eligibility import compute_effective_credits, is_model_strictly_free
 from app.providers.registry import ModelRegistry
 from app.schemas.chat import ChatCompletionRequest
 from app.schemas.models import AvailabilityStatus, NormalizedModel
@@ -60,7 +60,37 @@ class QuotaGuard:
             "monthly_token_limit": self.settings.monthly_token_limit,
         }
 
-    def check_allowance(self, db: Session) -> dict[str, int]:
+    def get_user_credits_used_today(self, db: Session, user_id: str) -> int:
+        now = datetime.now(timezone.utc)
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        used = db.scalar(
+            select(func.coalesce(func.sum(UsageLedger.credits_charged), 0)).where(
+                UsageLedger.client_id == user_id,
+                UsageLedger.created_at >= day_start,
+            )
+        )
+        return int(used or 0)
+
+    def check_user_credits(self, db: Session, user: UserAccount, needed_credits: int) -> None:
+        if user.is_unlimited or user.is_owner:
+            return
+        used = self.get_user_credits_used_today(db, user.id)
+        if used + needed_credits > user.daily_credit_limit:
+            remaining = max(0, user.daily_credit_limit - used)
+            raise AppError(
+                code="daily_credits_exhausted",
+                message=(
+                    f"Daily credit limit reached ({used}/{user.daily_credit_limit} credits used, "
+                    f"{remaining} remaining, {needed_credits} needed). "
+                    "Use a lighter model, redeem a friend referral code for 10,000/day, or try again tomorrow."
+                ),
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                retryable=False,
+            )
+
+    def check_allowance(self, db: Session, user: Optional[UserAccount] = None) -> dict[str, int]:
+        if user and (user.is_unlimited or user.is_owner):
+            return self.get_usage_snapshot(db)
         snap = self.get_usage_snapshot(db)
         if snap["daily_requests"] >= snap["daily_request_limit"]:
             raise AppError(
@@ -161,6 +191,10 @@ class AutoModelSelector:
             latency = self.registry.get_provider_latency(model.provider_id)
             s += max(0.0, 3.0 - (latency / 1500.0))
 
+            if req.reasoning_mode in ("max", "ultra_max"):
+                if model.credit_multiplier >= 2.0 or model.capabilities.reasoning or model.model_name == "Atomic AI":
+                    s += 3.5 if req.reasoning_mode == "ultra_max" else 2.0
+
             if task in ("coding", "programming", "research", "reasoning", "math"):
                 if model.capabilities.reasoning:
                     s += 3.0
@@ -198,9 +232,10 @@ class ProviderRouter:
         req: ChatCompletionRequest,
         db: Session,
         estimated_prompt_chars: int = 0,
+        user: Optional[UserAccount] = None,
     ) -> RoutedTarget:
-        # 1. Check application-level daily/monthly free usage caps
-        self.quota_guard.check_allowance(db)
+        # 1. Check application-level daily/monthly free usage caps (owner unlimited bypasses global cap)
+        self.quota_guard.check_allowance(db, user=user)
 
         # 2. Ensure live model catalogue is loaded
         await self.registry.ensure_loaded()
@@ -216,6 +251,9 @@ class ProviderRouter:
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     retryable=True,
                 )
+            if user is not None:
+                needed = compute_effective_credits(chosen, req.reasoning_mode)
+                self.quota_guard.check_user_credits(db, user, needed)
             return RoutedTarget(adapter=adapter, model=chosen, auto_selected=True, auto_reason=reason)
 
         # 4. Identify specific provider and model
@@ -263,5 +301,9 @@ class ProviderRouter:
                 provider_id=req.provider_id,
                 retryable=True,
             )
+
+        if user is not None:
+            needed = compute_effective_credits(model, req.reasoning_mode)
+            self.quota_guard.check_user_credits(db, user, needed)
 
         return RoutedTarget(adapter=adapter, model=model, auto_selected=False)

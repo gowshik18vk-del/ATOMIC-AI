@@ -11,7 +11,11 @@ from app.core.config import Settings
 from app.core.errors import AppError
 from app.providers.base import ProviderAdapter
 from app.providers.cerebras import CerebrasAdapter
-from app.providers.eligibility import deduplicate_models, filter_verified_free_models
+from app.providers.eligibility import (
+    assign_model_credit_metadata,
+    deduplicate_models,
+    filter_verified_free_models,
+)
 from app.providers.gemini import GeminiAdapter
 from app.providers.groq import GroqAdapter
 from app.providers.nvidia import NVIDIAAdapter
@@ -106,7 +110,7 @@ class ModelRegistry:
 
             started = time.monotonic()
             try:
-                models = await adapter.list_models()
+                models = [assign_model_credit_metadata(m) for m in await adapter.list_models()]
                 elapsed_ms = int((time.monotonic() - started) * 1000)
                 state.discovered_models = models
                 candidates = filter_verified_free_models(models)

@@ -31,9 +31,7 @@ export function ChatWorkspace() {
     selectedModel,
     setSelectedModel,
     activeProjectId,
-    temperature,
-    maxTokens,
-    jsonMode,
+    reasoningMode,
   } = useAppStore();
 
   const { data: conversation } = useConversation(conversationId);
@@ -116,9 +114,7 @@ export function ChatWorkspace() {
       modelId: selectedModel.model_id,
       prompt,
       attachments,
-      temperature,
-      maxTokens,
-      jsonMode,
+      reasoningMode,
       action: "send",
     });
   };
@@ -131,9 +127,7 @@ export function ChatWorkspace() {
       providerId: selectedModel.provider_id,
       modelId: selectedModel.model_id,
       prompt: newContent,
-      temperature,
-      maxTokens,
-      jsonMode,
+      reasoningMode,
       action: "edit",
       targetMessageId: messageId,
     });
@@ -146,9 +140,7 @@ export function ChatWorkspace() {
       conversationId,
       providerId: selectedModel.provider_id,
       modelId: selectedModel.model_id,
-      temperature,
-      maxTokens,
-      jsonMode,
+      reasoningMode,
       action: "regenerate",
     });
   };
@@ -160,9 +152,7 @@ export function ChatWorkspace() {
       conversationId,
       providerId: selectedModel.provider_id,
       modelId: selectedModel.model_id,
-      temperature,
-      maxTokens,
-      jsonMode,
+      reasoningMode,
       action: "continue",
     });
   };

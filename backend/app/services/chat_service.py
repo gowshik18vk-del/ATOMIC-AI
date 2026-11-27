@@ -9,8 +9,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.db.models import Conversation, Message, Project, ProjectFile, UsageLedger
+from app.db.models import Conversation, Message, Project, ProjectFile, UsageLedger, UserAccount
 from app.providers.base import ProviderCompletionRequest
+from app.providers.eligibility import compute_effective_credits
 from app.providers.registry import ModelRegistry
 from app.providers.router import ProviderRouter, RoutedTarget
 from app.schemas.chat import ChatCompletionRequest, ChatCompletionResponse, UsageMetadata
@@ -45,6 +46,17 @@ def _build_effective_system_instruction(
         sections.append(tone_map[prefs.response_tone])
     if prefs.response_length in length_map:
         sections.append(length_map[prefs.response_length])
+
+    if req.reasoning_mode == "max":
+        sections.append(
+            "Reasoning Mode: MAX. Provide deep, thorough analysis, cover edge cases carefully, "
+            "and verify key steps before answering."
+        )
+    elif req.reasoning_mode == "ultra_max":
+        sections.append(
+            "Reasoning Mode: ULTRA MAX. Apply maximum analytical rigor, explore multiple approaches, "
+            "explicitly check assumptions and edge cases, and deliver a comprehensive, production-grade response."
+        )
 
     if project_id:
         project = db.get(Project, project_id)
@@ -232,6 +244,12 @@ class ChatService:
         supported = set(target.model.supported_parameters or [])
         temperature = req.temperature
         max_tokens = req.max_tokens
+        if req.reasoning_mode == "max":
+            temperature = 0.5 if temperature is None else min(temperature, 0.5)
+            max_tokens = max_tokens or 4096
+        elif req.reasoning_mode == "ultra_max":
+            temperature = 0.3 if temperature is None else min(temperature, 0.3)
+            max_tokens = max_tokens or 8192
         if supported and "temperature" not in supported and target.model.provider_id == "openrouter":
             temperature = None
         if max_tokens is not None and target.model.context_length and max_tokens > target.model.context_length:
@@ -256,6 +274,7 @@ class ChatService:
         usage: UsageMetadata,
         latency_ms: int,
         client_id: str,
+        credits_charged: int = 0,
         error_message: Optional[str] = None,
     ) -> Message:
         assistant_msg = Message(
@@ -277,6 +296,7 @@ class ChatService:
             prompt_tokens=usage.prompt_tokens,
             completion_tokens=usage.completion_tokens,
             total_tokens=usage.total_tokens or (usage.prompt_tokens + usage.completion_tokens),
+            credits_charged=credits_charged,
             latency_ms=latency_ms,
         )
         db.add(ledger)
@@ -291,10 +311,13 @@ class ChatService:
         db: Session,
         req: ChatCompletionRequest,
         client_id: str = "anonymous",
+        user: Optional[UserAccount] = None,
     ) -> ChatCompletionResponse:
         conv, _user_msg, history = self._prepare_conversation_and_history(db, req)
         prompt_chars = sum(len(m.get("content", "")) for m in history)
-        target = await self.router.resolve_and_guard(req, db, estimated_prompt_chars=prompt_chars)
+        target = await self.router.resolve_and_guard(
+            req, db, estimated_prompt_chars=prompt_chars, user=user
+        )
         self._validate_capabilities(target, req, history)
         provider_req = self._build_provider_request(db, target, req, conv, history, stream=False)
 
@@ -302,8 +325,18 @@ class ChatService:
         result = await target.adapter.create_completion(provider_req)
         latency_ms = int((time.monotonic() - started) * 1000)
 
+        is_unlim = bool(user and (user.is_unlimited or user.is_owner))
+        credits_charged = 0 if is_unlim else compute_effective_credits(target.model, req.reasoning_mode)
+
         assistant_msg = self._persist_assistant_message_and_usage(
-            db, conv, target, result.content, result.usage, latency_ms, client_id
+            db,
+            conv,
+            target,
+            result.content,
+            result.usage,
+            latency_ms,
+            client_id,
+            credits_charged=credits_charged,
         )
         return ChatCompletionResponse(
             conversation_id=conv.id,
@@ -315,6 +348,7 @@ class ChatService:
             content=result.content,
             usage=result.usage,
             latency_ms=latency_ms,
+            credits_charged=credits_charged,
             auto_selected=target.auto_selected,
             auto_reason=target.auto_reason,
         )
@@ -324,16 +358,22 @@ class ChatService:
         db: Session,
         req: ChatCompletionRequest,
         client_id: str = "anonymous",
+        user: Optional[UserAccount] = None,
     ) -> AsyncIterator[str]:
         try:
             conv, user_msg, history = self._prepare_conversation_and_history(db, req)
             prompt_chars = sum(len(m.get("content", "")) for m in history)
-            target = await self.router.resolve_and_guard(req, db, estimated_prompt_chars=prompt_chars)
+            target = await self.router.resolve_and_guard(
+                req, db, estimated_prompt_chars=prompt_chars, user=user
+            )
             self._validate_capabilities(target, req, history)
             provider_req = self._build_provider_request(db, target, req, conv, history, stream=True)
         except AppError as exc:
             yield _sse_event("error", exc.to_dict()["error"])
             return
+
+        is_unlim = bool(user and (user.is_unlimited or user.is_owner))
+        credits_charged = 0 if is_unlim else compute_effective_credits(target.model, req.reasoning_mode)
 
         yield _sse_event(
             "meta",
@@ -367,7 +407,14 @@ class ChatService:
             latency_ms = int((time.monotonic() - started) * 1000)
             full_text = "".join(accumulated)
             assistant_msg = self._persist_assistant_message_and_usage(
-                db, conv, target, full_text, final_usage, latency_ms, client_id
+                db,
+                conv,
+                target,
+                full_text,
+                final_usage,
+                latency_ms,
+                client_id,
+                credits_charged=credits_charged,
             )
             yield _sse_event(
                 "done",
@@ -379,6 +426,7 @@ class ChatService:
                     "model_id": target.model.model_id,
                     "model_name": target.model.model_name,
                     "usage": final_usage.model_dump(),
+                    "credits_charged": credits_charged,
                     "latency_ms": latency_ms,
                 },
             )
@@ -396,6 +444,7 @@ class ChatService:
                     final_usage,
                     latency_ms,
                     client_id,
+                    credits_charged=0,
                     error_message=exc.message,
                 )
             yield _sse_event("error", exc.to_dict()["error"])
@@ -411,6 +460,7 @@ class ChatService:
                     final_usage,
                     latency_ms,
                     client_id,
+                    credits_charged=0,
                     error_message="Stream interrupted unexpectedly.",
                 )
             yield _sse_event(

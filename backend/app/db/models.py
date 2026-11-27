@@ -151,5 +151,25 @@ class UsageLedger(Base):
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     total_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    credits_charged: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     latency_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class UserAccount(Base):
+    __tablename__ = "user_accounts"
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    email: Mapped[Optional[str]] = mapped_column(String(255), unique=True, nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(160), default="Workspace User", nullable=False)
+    avatar_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    auth_provider: Mapped[str] = mapped_column(String(32), default="guest", nullable=False)
+    is_owner: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_unlimited: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    daily_credit_limit: Mapped[int] = mapped_column(Integer, default=5000, nullable=False)
+    referral_code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    referred_by_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )

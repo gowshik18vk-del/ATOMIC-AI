@@ -22,6 +22,13 @@ interface ModelSelectorProps {
   disabled?: boolean;
 }
 
+const TASK_LABELS: Record<string, string> = {
+  flagship: "Atomic AI",
+  coding: "Coding · 2x",
+  deep_research: "Deep Research",
+  speed: "Speed",
+};
+
 export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -70,7 +77,10 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
     const q = search.trim().toLowerCase();
     return freeModels.filter((m) => {
       if (!q) return true;
-      return m.model_name.toLowerCase().includes(q);
+      return (
+        m.model_name.toLowerCase().includes(q) ||
+        (m.recommended_task && m.recommended_task.toLowerCase().includes(q))
+      );
     });
   }, [freeModels, search]);
 
@@ -107,7 +117,7 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
         ) : (
           <Cpu className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
         )}
-        <span className="max-w-[180px] truncate sm:max-w-[240px]">{buttonLabel}</span>
+        <span className="max-w-[160px] truncate sm:max-w-[220px]">{buttonLabel}</span>
         <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
       </button>
 
@@ -115,9 +125,8 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
         <div
           role="dialog"
           aria-label="Model catalogue"
-          className="absolute bottom-full left-0 z-50 mb-2 w-[320px] sm:w-[400px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-lg"
+          className="absolute bottom-full left-0 z-50 mb-2 w-[330px] sm:w-[420px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-lg"
         >
-          {/* Search + Refresh */}
           <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] p-2.5">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
@@ -144,9 +153,7 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
             </button>
           </div>
 
-          {/* Scrollable List */}
           <div className="max-h-[340px] overflow-y-auto p-1.5">
-            {/* Auto Option */}
             <div
               onClick={() => handleSelect("auto", "auto")}
               role="option"
@@ -164,10 +171,10 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
                   <span className="text-xs font-semibold text-[var(--text-primary)]">
                     Auto
                   </span>
-                  <Badge variant="success">Free</Badge>
+                  <Badge variant="success">Smart Free</Badge>
                 </div>
                 <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                  Automatically selects the best working zero-cost model for your request.
+                  Automatically picks the best working model for your task and effort mode.
                 </p>
               </div>
               {value.model_id === "auto" && (
@@ -202,7 +209,6 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
               </div>
             )}
 
-            {/* Recently Used */}
             {!search && recentModels.length > 0 && (
               <div className="mt-1">
                 <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -226,11 +232,10 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
               </div>
             )}
 
-            {/* Unified Deduplicated Free Models */}
             {filteredModels.length > 0 && (
               <div className="mt-1.5">
                 <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Available Free Models
+                  Available Models
                 </div>
                 {filteredModels.map((m) => (
                   <ModelRow
@@ -252,7 +257,7 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
           </div>
 
           <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
-            <span>Free Mode · 100% verified working</span>
+            <span>5,000 cr/day free · 10,000 cr/day w/ referral</span>
             <span>{freeModels.length} models</span>
           </div>
         </div>
@@ -274,6 +279,7 @@ function ModelRow({
   onSelect: () => void;
   onSetDefault: (e: React.MouseEvent) => void;
 }) {
+  const taskLabel = model.recommended_task ? TASK_LABELS[model.recommended_task] : null;
   return (
     <div
       onClick={onSelect}
@@ -289,7 +295,10 @@ function ModelRow({
           <span className="truncate text-xs font-medium text-[var(--text-primary)]">
             {model.model_name}
           </span>
-          <Badge variant="success">Free</Badge>
+          <Badge variant={model.credit_multiplier >= 2 ? "accent" : "neutral"}>
+            {model.credit_cost} cr{model.credit_multiplier >= 2 ? " · 2x" : ""}
+          </Badge>
+          {taskLabel && <Badge variant="success">{taskLabel}</Badge>}
           {model.context_length && (
             <Badge variant="neutral">{formatContextLength(model.context_length)}</Badge>
           )}

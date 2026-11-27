@@ -26,8 +26,16 @@ class Settings(BaseSettings):
 
     # Security & Rate Limiting
     owner_admin_token: str = ""
+    owner_email: str = ""
+    auth_secret: str = "atomic-ai-dev-session-secret-change-in-prod"
+    google_client_id: str = ""
     rate_limit_rpm: int = Field(default=60, ge=1)
     max_request_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
+
+    # Credit & Referral System
+    default_daily_credits: int = Field(default=5000, ge=100)
+    referral_daily_credits: int = Field(default=10000, ge=100)
+    owner_referral_code: str = "ATOMIC-10K"
 
     # Zero-cost gateway usage caps
     daily_request_limit: int = Field(default=500, ge=1)

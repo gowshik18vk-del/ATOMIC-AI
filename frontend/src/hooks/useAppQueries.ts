@@ -1,6 +1,47 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiClient } from "../lib/api-client";
+import { apiClient, setStoredSessionToken } from "../lib/api-client";
 import type { UserPreferences } from "../types/api";
+
+export function useAuthStatus() {
+  return useQuery({
+    queryKey: ["auth"],
+    queryFn: apiClient.getMe,
+    staleTime: 30_000,
+  });
+}
+
+export function useGoogleLogin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (credential: string) => apiClient.loginWithGoogle(credential),
+    onSuccess: (res) => {
+      setStoredSessionToken(res.token);
+      qc.setQueryData(["auth"], res.user);
+    },
+  });
+}
+
+export function useOwnerLogin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { token: string; email?: string; name?: string }) =>
+      apiClient.loginAsOwner(payload),
+    onSuccess: (res) => {
+      setStoredSessionToken(res.token);
+      qc.setQueryData(["auth"], res.user);
+    },
+  });
+}
+
+export function useApplyReferral() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) => apiClient.applyReferral(code),
+    onSuccess: (user) => {
+      qc.setQueryData(["auth"], user);
+    },
+  });
+}
 
 export function usePreferences() {
   return useQuery({

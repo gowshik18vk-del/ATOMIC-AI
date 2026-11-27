@@ -44,6 +44,9 @@ class NormalizedModel(BaseModel):
     eligibility_reason: str = ""
     availability_status: AvailabilityStatus = AvailabilityStatus.AVAILABLE
     supported_parameters: list[str] = Field(default_factory=list)
+    credit_cost: int = 60
+    credit_multiplier: float = 1.0
+    recommended_task: Optional[str] = None
     last_verified_at: datetime
 
 
