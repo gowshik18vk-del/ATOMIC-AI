@@ -110,6 +110,21 @@ npm run build
 
 ---
 
+## Deploying to Vercel
+
+This repository is pre-configured for **Vercel** via `vercel.json`, `api/index.py`, `requirements.txt`, and `.vercelignore`.
+
+1. Open [Vercel](https://vercel.com/new) and import the `gowshik18vk-del/ATOMIC-AI` GitHub repository (leave Root Directory as `./`).
+2. Add the following **Server-Side Environment Variables** in Vercel Project Settings:
+   - `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY` (and optionally `GROQ_API_KEY`, `CEREBRAS_API_KEY`)
+   - `NVIDIA_FREE_TIER_VERIFIED=true` (if using NVIDIA developer free tier)
+   - `GEMINI_VERIFIED_FREE_MODELS=gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3-flash-preview,gemini-3.1-flash-lite-preview,gemini-flash-latest,gemini-flash-lite-latest,gemma-4-31b-it,gemma-4-26b-a4b-it`
+   - `OWNER_ADMIN_TOKEN` (strong random secret for `/owner/providers` and `/api/admin/*`)
+   - `DATABASE_URL` (recommended: managed PostgreSQL URL such as Neon/Supabase; if omitted, Vercel falls back to ephemeral `/tmp/atomic_ai.db` SQLite storage)
+3. Click **Deploy**.
+
+---
+
 ## Production Security Checklist
 
 Before deploying publicly:

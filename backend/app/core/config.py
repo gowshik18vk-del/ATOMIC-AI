@@ -1,7 +1,8 @@
 from functools import lru_cache
+import os
 from typing import List
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -66,6 +67,13 @@ class Settings(BaseSettings):
     verify_models_on_refresh: bool = True
     model_cache_ttl_seconds: int = Field(default=300, ge=10)
     request_timeout_seconds: float = Field(default=60.0, ge=5.0)
+
+    @model_validator(mode="after")
+    def _configure_serverless_sqlite(self) -> "Settings":
+        # Vercel's filesystem is read-only outside /tmp
+        if os.environ.get("VERCEL") and self.database_url == "sqlite:///./atomic_ai.db":
+            self.database_url = "sqlite:////tmp/atomic_ai.db"
+        return self
 
     @property
     def cors_origin_list(self) -> List[str]:

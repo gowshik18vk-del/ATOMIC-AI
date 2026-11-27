@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import os
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,6 +21,12 @@ from app.services.preferences_service import get_or_create_preferences
 def create_app(custom_settings: Settings | None = None) -> FastAPI:
     settings = custom_settings or get_settings()
     configure_logging(debug=settings.debug)
+
+    if os.environ.get("VERCEL"):
+        Base.metadata.create_all(bind=engine)
+        with SessionLocal() as db:
+            get_or_create_preferences(db)
+            seed_default_plugins(db)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
