@@ -116,16 +116,27 @@ class ModelRegistry:
                 candidates = filter_verified_free_models(models)
 
                 if self.settings.verify_models_on_refresh and candidates:
-                    sem = asyncio.Semaphore(2)
+                    sem = asyncio.Semaphore(4)
+                    auth_error: Optional[AppError] = None
 
                     async def _probe(m: NormalizedModel) -> Optional[NormalizedModel]:
+                        nonlocal auth_error
+                        if auth_error is not None:
+                            m.availability_status = AvailabilityStatus.UNAVAILABLE
+                            return None
                         async with sem:
-                            await asyncio.sleep(0.2)
-                            ok = await adapter.verify_model_working(m.model_id)
+                            if auth_error is not None:
+                                m.availability_status = AvailabilityStatus.UNAVAILABLE
+                                return None
+                            ok, probe_err = await adapter.probe_model_working(m.model_id)
                             if ok:
                                 m.availability_status = AvailabilityStatus.AVAILABLE
                                 return m
-                            # Preserve core verified free models from Gemini, NVIDIA, and OpenRouter even if transiently rate-limited
+                            if probe_err and probe_err.code == "provider_auth_error":
+                                auth_error = probe_err
+                                m.availability_status = AvailabilityStatus.UNAVAILABLE
+                                return None
+                            # Preserve core verified free models even if transiently rate-limited
                             if (
                                 m.model_name == "Atomic AI"
                                 or m.model_id in (
@@ -147,6 +158,13 @@ class ModelRegistry:
                             return None
 
                     probed = await asyncio.gather(*(_probe(m) for m in candidates))
+                    if auth_error is not None:
+                        state.verified_free_models = []
+                        state.connection_status = "error"
+                        state.last_health_check = now
+                        state.last_catalogue_refresh = now
+                        state.last_error = auth_error.message
+                        return
                     state.verified_free_models = [m for m in probed if m is not None]
                 else:
                     state.verified_free_models = candidates

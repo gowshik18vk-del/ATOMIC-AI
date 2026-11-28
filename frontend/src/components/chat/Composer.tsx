@@ -257,7 +257,7 @@ export function Composer({
       <p className="mt-1.5 text-center text-[11px] text-[var(--text-muted)]">
         {catalogue && catalogue.models.length === 0 ? (
           <span className="text-[var(--warning)] font-medium">
-            ⚠️ No AI provider keys detected. Set GEMINI_API_KEY in Vercel settings or sign in as Owner.
+            ⚠️ No AI provider keys detected. Configure provider API keys in server/Vercel settings or sign in as Owner.
           </span>
         ) : auth?.is_unlimited ? (
           "Owner Unlimited Mode active · Verified free models"

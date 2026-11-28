@@ -111,8 +111,8 @@ class ProviderAdapter(ABC):
     ) -> AsyncIterator[NormalizedStreamChunk]:
         """Yield normalized streaming chunks for a completion request."""
 
-    async def verify_model_working(self, model_id: str) -> bool:
-        """Send a minimal inference probe to verify a model actually replies cleanly."""
+    async def probe_model_working(self, model_id: str) -> tuple[bool, Optional[AppError]]:
+        """Send a minimal inference probe and return (ok, auth_or_fatal_error)."""
         try:
             res = await asyncio.wait_for(
                 self.create_completion(
@@ -123,13 +123,21 @@ class ProviderAdapter(ABC):
                         stream=False,
                     )
                 ),
-                timeout=25.0,
+                timeout=8.0,
             )
-            return bool(
+            ok = bool(
                 res and (res.content.strip() or res.finish_reason in ("stop", "length", "tool_calls"))
             )
+            return ok, None
+        except AppError as exc:
+            return False, exc
         except Exception:
-            return False
+            return False, None
+
+    async def verify_model_working(self, model_id: str) -> bool:
+        """Send a minimal inference probe to verify a model actually replies cleanly."""
+        ok, _ = await self.probe_model_working(model_id)
+        return ok
 
     def normalize_error(
         self,
