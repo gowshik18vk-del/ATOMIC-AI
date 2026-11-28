@@ -123,9 +123,11 @@ class ProviderAdapter(ABC):
                         stream=False,
                     )
                 ),
-                timeout=22.0,
+                timeout=25.0,
             )
-            return bool(res and res.content.strip())
+            return bool(
+                res and (res.content.strip() or res.finish_reason in ("stop", "length", "tool_calls"))
+            )
         except Exception:
             return False
 
@@ -357,7 +359,16 @@ class OpenAICompatibleAdapter(ProviderAdapter):
             finish_reason = None
             if choices:
                 msg = choices[0].get("message") or {}
-                content = msg.get("content") or ""
+                content = (
+                    msg.get("content")
+                    or msg.get("reasoning")
+                    or (
+                        msg.get("reasoning_details", [{}])[0].get("text")
+                        if msg.get("reasoning_details")
+                        else ""
+                    )
+                    or ""
+                )
                 finish_reason = choices[0].get("finish_reason")
             usage_raw = body.get("usage") or {}
             usage = UsageMetadata(
@@ -421,7 +432,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                     choices = chunk.get("choices") or []
                     if choices:
                         delta = choices[0].get("delta") or {}
-                        delta_text = delta.get("content") or ""
+                        delta_text = delta.get("content") or delta.get("reasoning") or ""
                         finish_reason = choices[0].get("finish_reason")
 
                     usage = None

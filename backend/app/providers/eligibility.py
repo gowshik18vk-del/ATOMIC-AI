@@ -75,13 +75,13 @@ def canonical_model_key(model: NormalizedModel) -> str:
     slug = _FREE_SUFFIX_RE.sub("", slug)
 
     # Strip common parameter-count/quantization/variant suffixes for cross-provider matching
-    slug = re.sub(r"-(instruct|preview|latest|reasoning)$", "", slug)
+    slug = re.sub(r"-(instruct|preview|latest|reasoning|it)$", "", slug)
     slug = re.sub(r"-(550b-a55b|120b-a12b|30b-a3b|70b|32b|31b|27b|26b|20b|8b|4b)$", "", slug)
-    slug = re.sub(r"-(instruct|preview|latest|reasoning)$", "", slug)
+    slug = re.sub(r"-(instruct|preview|latest|reasoning|it)$", "", slug)
     slug_norm = re.sub(r"[^a-z0-9]", "", slug)
 
     name_norm = re.sub(
-        r"(550b|a55b|120b|a12b|30b|a3b|instruct|preview|latest|reasoning)",
+        r"(550b|a55b|120b|a12b|30b|a3b|instruct|preview|latest|reasoning|\bit\b)",
         "",
         model.model_name.lower(),
     )
@@ -115,7 +115,7 @@ def deduplicate_models(models: list[NormalizedModel]) -> list[NormalizedModel]:
     chosen: dict[str, NormalizedModel] = {}
 
     for m in models:
-        if m.availability_status != AvailabilityStatus.AVAILABLE:
+        if m.availability_status not in (AvailabilityStatus.AVAILABLE, AvailabilityStatus.RATE_LIMITED):
             continue
         key = canonical_model_key(m)
         existing = chosen.get(key)

@@ -29,6 +29,29 @@ declare global {
   }
 }
 
+function GoogleIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24">
+      <path
+        fill="#4285F4"
+        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+      />
+    </svg>
+  );
+}
+
 export function AuthModal() {
   const { authModalOpen, setAuthModalOpen } = useAppStore();
   const { data: auth } = useAuthStatus();
@@ -169,74 +192,97 @@ export function AuthModal() {
           </div>
         )}
 
-        {/* Direct Email Sign-In / Register */}
+        {/* Authentication Methods (Only show if not signed in) */}
         {(!auth || auth.auth_provider === "guest" || !auth.email) && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!emailInput.trim() || directLogin.isPending) return;
-              directLogin.mutate(
-                { email: emailInput.trim(), name: nameInput.trim() || undefined },
-                {
-                  onSuccess: () => {
-                    setFeedback("Signed in successfully!");
-                    setEmailInput("");
-                    setNameInput("");
-                  },
-                  onError: (err) => setFeedback((err as Error).message),
-                }
-              );
-            }}
-            className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-3.5"
-          >
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-              <Mail className="h-4 w-4 text-[var(--accent)]" />
-              <span>Direct Sign-In or Register</span>
-            </div>
+          <div className="space-y-4">
+            {/* Google Login (Primary) */}
             <div className="space-y-2">
-              <input
-                type="email"
-                required
-                value={emailInput}
-                onChange={(e) => setEmailInput(e.target.value)}
-                placeholder="Enter your email (e.g. user@example.com)"
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-              />
-              <input
-                type="text"
-                value={nameInput}
-                onChange={(e) => setNameInput(e.target.value)}
-                placeholder="Your name (optional)"
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-              />
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                <GoogleIcon className="h-4 w-4" />
+                <span>Continue with Google</span>
+              </div>
+              {auth?.google_login_enabled ? (
+                <div className="flex justify-center py-1">
+                  <div ref={googleBtnRef} className="min-h-[44px]" />
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-4 py-2.5 text-xs font-medium text-[var(--text-muted)] opacity-75 cursor-not-allowed"
+                  >
+                    <GoogleIcon className="h-4 w-4 opacity-60" />
+                    <span>Continue with Google</span>
+                  </button>
+                  <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                    Requires <code className="rounded bg-[var(--bg-secondary)] px-1 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">GOOGLE_CLIENT_ID</code> in Vercel Environment Variables to activate 1-click Google Sign-In.
+                  </p>
+                </div>
+              )}
             </div>
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              disabled={!emailInput.trim() || directLogin.isPending}
-              className="w-full justify-center"
-            >
-              <LogIn className="h-3.5 w-3.5" />
-              <span>{directLogin.isPending ? "Signing in..." : "Continue with Email"}</span>
-            </Button>
-          </form>
-        )}
 
-        {/* Google Login */}
-        <div className="space-y-2">
-          <div className="text-xs font-medium text-[var(--text-secondary)]">
-            Google Account Sign-In
-          </div>
-          {auth?.google_login_enabled ? (
-            <div ref={googleBtnRef} className="min-h-[40px]" />
-          ) : (
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] p-3 text-xs text-[var(--text-secondary)]">
-              Google OAuth Client ID is not configured yet (`GOOGLE_CLIENT_ID`). Set it in `.env`
-              to enable one-click Google login for all users, or sign in as Owner below.
+            {/* Divider */}
+            <div className="relative flex items-center justify-center">
+              <div className="w-full border-t border-[var(--border-subtle)]" />
+              <span className="absolute bg-[var(--bg-elevated)] px-2 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                or
+              </span>
             </div>
-          )}
-        </div>
+
+            {/* Direct Email Sign-In / Register */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!emailInput.trim() || directLogin.isPending) return;
+                directLogin.mutate(
+                  { email: emailInput.trim(), name: nameInput.trim() || undefined },
+                  {
+                    onSuccess: () => {
+                      setFeedback("Signed in successfully!");
+                      setEmailInput("");
+                      setNameInput("");
+                    },
+                    onError: (err) => setFeedback((err as Error).message),
+                  }
+                );
+              }}
+              className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-3.5"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                <Mail className="h-4 w-4 text-[var(--accent)]" />
+                <span>Continue with Email</span>
+              </div>
+              <div className="space-y-2">
+                <input
+                  type="email"
+                  required
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  placeholder="Enter your email (e.g. gowshik18vk@gmail.com)"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  placeholder="Your name (optional)"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                />
+              </div>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={!emailInput.trim() || directLogin.isPending}
+                className="w-full justify-center"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span>{directLogin.isPending ? "Signing in..." : "Continue with Email"}</span>
+              </Button>
+            </form>
+          </div>
+        )}
 
         {/* Referral Sharing & Redemption */}
         {auth && (

@@ -65,6 +65,17 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     )
 
     @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        """Add security headers and block secret enumeration."""
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        response.headers["X-XSS-Protection"] = "1; mode=block"
+        return response
+
+    @app.middleware("http")
     async def limit_request_size(request: Request, call_next):
         content_length = request.headers.get("content-length")
         if content_length and content_length.isdigit():
@@ -78,6 +89,19 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                             "retryable": False,
                         }
                     },
+                )
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def block_env_probing(request: Request, call_next):
+        """Block common env/secret probing paths."""
+        path = request.url.path.lower()
+        blocked = (".env", "/.git", "/config", "/debug", "/phpinfo", "/wp-admin", "/actuator")
+        if any(path.endswith(p) or p + "/" in path for p in blocked):
+            if not path.startswith("/api/"):
+                return JSONResponse(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    content={"error": {"code": "not_found", "message": "Not found.", "retryable": False}},
                 )
         return await call_next(request)
 
