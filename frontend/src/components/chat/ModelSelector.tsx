@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Cpu,
   Eye,
+  Lock,
   RefreshCw,
   Search,
   Sparkles,
@@ -11,7 +12,8 @@ import {
   Wrench,
 } from "lucide-react";
 import { useModels, useRefreshModels } from "../../hooks/useModels";
-import { usePreferences, useUpdatePreferences } from "../../hooks/useAppQueries";
+import { useAuthStatus, usePreferences, useUpdatePreferences } from "../../hooks/useAppQueries";
+import { useAppStore } from "../../store/useAppStore";
 import { cn, formatContextLength } from "../../lib/utils";
 import type { NormalizedModel } from "../../types/api";
 import { Badge, Skeleton } from "../ui/Badge";
@@ -29,6 +31,46 @@ const TASK_LABELS: Record<string, string> = {
   speed: "Speed",
 };
 
+type ModelCategory = "Flagship" | "Coding & Reasoning" | "Fast & Lite" | "General & Multimodal";
+
+const CATEGORY_ORDER: ModelCategory[] = [
+  "Flagship",
+  "Coding & Reasoning",
+  "Fast & Lite",
+  "General & Multimodal",
+];
+
+export function isAtomicAiModel(model: NormalizedModel): boolean {
+  return (
+    model.model_name.trim().toLowerCase() === "atomic ai" ||
+    model.model_id.toLowerCase() === "gemini-3-flash-preview"
+  );
+}
+
+export function getModelCategory(model: NormalizedModel): ModelCategory {
+  if (isAtomicAiModel(model)) {
+    return "Flagship";
+  }
+  const combined = `${model.model_id} ${model.model_name}`;
+  if (
+    model.recommended_task === "coding" ||
+    model.recommended_task === "deep_research" ||
+    model.capabilities.reasoning ||
+    /(mistral-large|nemotron-3-ultra|nemotron-3-nano|nemotron-3\.5-super|deepseek-r1|qwen3|coder)/i.test(
+      combined
+    )
+  ) {
+    return "Coding & Reasoning";
+  }
+  if (
+    model.recommended_task === "speed" ||
+    /(flash|lite|bolt|lightning|mini|1\.7b|xs)/i.test(combined)
+  ) {
+    return "Fast & Lite";
+  }
+  return "General & Multimodal";
+}
+
 export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -37,7 +79,11 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
   const { data: catalogue, isLoading, isError, refetch } = useModels();
   const refreshMutation = useRefreshModels();
   const { data: prefs } = usePreferences();
+  const { data: auth } = useAuthStatus();
   const updatePrefs = useUpdatePreferences();
+  const setAuthModalOpen = useAppStore((s) => s.setAuthModalOpen);
+
+  const isGuest = auth?.auth_provider === "guest";
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -50,7 +96,16 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
   }, [open]);
 
   const freeModels = useMemo(() => {
-    return (catalogue?.models ?? []).filter((m) => m.free_tier_eligible);
+    const seen = new Set<string>();
+    const result: NormalizedModel[] = [];
+    for (const m of catalogue?.models ?? []) {
+      if (!m.free_tier_eligible) continue;
+      const nameKey = m.model_name.trim().toLowerCase();
+      if (seen.has(nameKey)) continue;
+      seen.add(nameKey);
+      result.push(m);
+    }
+    return result;
   }, [catalogue]);
 
   const activeModel = useMemo(() => {
@@ -62,34 +117,46 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
     );
   }, [freeModels, value]);
 
-  const recentModels = useMemo(() => {
-    const keys = prefs?.recently_used_models ?? [];
-    const mapped: NormalizedModel[] = [];
-    for (const key of keys) {
-      const [pid, mid] = key.split("::");
-      const match = freeModels.find((m) => m.provider_id === pid && m.model_id === mid);
-      if (match) mapped.push(match);
-    }
-    return mapped;
-  }, [freeModels, prefs]);
-
   const filteredModels = useMemo(() => {
     const q = search.trim().toLowerCase();
     return freeModels.filter((m) => {
       if (!q) return true;
+      const category = getModelCategory(m).toLowerCase();
       return (
         m.model_name.toLowerCase().includes(q) ||
+        category.includes(q) ||
         (m.recommended_task && m.recommended_task.toLowerCase().includes(q))
       );
     });
   }, [freeModels, search]);
+
+  const categorizedGroups = useMemo(() => {
+    const buckets: Record<ModelCategory, NormalizedModel[]> = {
+      Flagship: [],
+      "Coding & Reasoning": [],
+      "Fast & Lite": [],
+      "General & Multimodal": [],
+    };
+    for (const m of filteredModels) {
+      buckets[getModelCategory(m)].push(m);
+    }
+    return CATEGORY_ORDER.map((category) => ({
+      category,
+      models: buckets[category].sort((a, b) => a.model_name.localeCompare(b.model_name)),
+    })).filter((g) => g.models.length > 0);
+  }, [filteredModels]);
 
   const buttonLabel =
     value.model_id === "auto"
       ? "Auto (Free)"
       : activeModel?.model_name ?? value.model_id;
 
-  const handleSelect = (provider_id: string, model_id: string) => {
+  const handleSelect = (provider_id: string, model_id: string, locked = false) => {
+    if (locked) {
+      setOpen(false);
+      setAuthModalOpen(true);
+      return;
+    }
     onChange({ provider_id, model_id });
     setOpen(false);
   };
@@ -209,55 +276,53 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
               </div>
             )}
 
-            {!search && recentModels.length > 0 && (
-              <div className="mt-1">
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Recently Used
+            {categorizedGroups.map((group) => (
+              <div key={group.category} className="mt-1.5">
+                <div className="flex items-center justify-between px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  <span>{group.category}</span>
+                  <span>{group.models.length}</span>
                 </div>
-                {recentModels.map((m) => (
-                  <ModelRow
-                    key={`recent-${m.provider_id}-${m.model_id}`}
-                    model={m}
-                    selected={
-                      value.provider_id === m.provider_id && value.model_id === m.model_id
-                    }
-                    isDefault={
-                      prefs?.default_provider === m.provider_id &&
-                      prefs?.default_model === m.model_id
-                    }
-                    onSelect={() => handleSelect(m.provider_id, m.model_id)}
-                    onSetDefault={(e) => handleSetDefault(e, m.provider_id, m.model_id)}
-                  />
-                ))}
+                {group.models.map((m) => {
+                  const locked = isGuest && !isAtomicAiModel(m);
+                  return (
+                    <ModelRow
+                      key={`${m.provider_id}-${m.model_id}`}
+                      model={m}
+                      selected={
+                        value.provider_id === m.provider_id && value.model_id === m.model_id
+                      }
+                      isDefault={
+                        prefs?.default_provider === m.provider_id &&
+                        prefs?.default_model === m.model_id
+                      }
+                      locked={locked}
+                      onSelect={() => handleSelect(m.provider_id, m.model_id, locked)}
+                      onSetDefault={(e) => handleSetDefault(e, m.provider_id, m.model_id)}
+                    />
+                  );
+                })}
               </div>
-            )}
-
-            {filteredModels.length > 0 && (
-              <div className="mt-1.5">
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Available Models
-                </div>
-                {filteredModels.map((m) => (
-                  <ModelRow
-                    key={`${m.provider_id}-${m.model_id}`}
-                    model={m}
-                    selected={
-                      value.provider_id === m.provider_id && value.model_id === m.model_id
-                    }
-                    isDefault={
-                      prefs?.default_provider === m.provider_id &&
-                      prefs?.default_model === m.model_id
-                    }
-                    onSelect={() => handleSelect(m.provider_id, m.model_id)}
-                    onSetDefault={(e) => handleSetDefault(e, m.provider_id, m.model_id)}
-                  />
-                ))}
-              </div>
-            )}
+            ))}
           </div>
 
           <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
-            <span>5,000 cr/day free · 10,000 cr/day w/ referral</span>
+            {isGuest ? (
+              <span className="flex items-center gap-1.5">
+                <span>Guest: Atomic AI free ·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    setAuthModalOpen(true);
+                  }}
+                  className="font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  Sign in for all models
+                </button>
+              </span>
+            ) : (
+              <span>5,000 cr/day free · 10,000 cr/day w/ referral</span>
+            )}
             <span>{freeModels.length} models</span>
           </div>
         </div>
@@ -270,12 +335,14 @@ function ModelRow({
   model,
   selected,
   isDefault,
+  locked,
   onSelect,
   onSetDefault,
 }: {
   model: NormalizedModel;
   selected: boolean;
   isDefault: boolean;
+  locked: boolean;
   onSelect: () => void;
   onSetDefault: (e: React.MouseEvent) => void;
 }) {
@@ -287,7 +354,11 @@ function ModelRow({
       aria-selected={selected}
       className={cn(
         "group flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer",
-        selected ? "bg-[var(--accent-soft)]" : "hover:bg-[var(--bg-hover)]"
+        selected
+          ? "bg-[var(--accent-soft)]"
+          : locked
+            ? "opacity-75 hover:bg-[var(--bg-hover)]"
+            : "hover:bg-[var(--bg-hover)]"
       )}
     >
       <div className="min-w-0 flex-1">
@@ -295,19 +366,26 @@ function ModelRow({
           <span className="truncate text-xs font-medium text-[var(--text-primary)]">
             {model.model_name}
           </span>
-          <Badge
-            variant={
-              model.credit_cost === 0
-                ? "success"
-                : model.credit_multiplier >= 2
-                ? "accent"
-                : "neutral"
-            }
-          >
-            {model.credit_cost === 0
-              ? "Free · 0 cr"
-              : `${model.credit_cost} cr${model.credit_multiplier >= 2 ? " · 2x" : ""}`}
-          </Badge>
+          {locked ? (
+            <Badge variant="neutral">
+              <Lock className="h-2.5 w-2.5" />
+              Sign in
+            </Badge>
+          ) : (
+            <Badge
+              variant={
+                model.credit_cost === 0
+                  ? "success"
+                  : model.credit_multiplier >= 2
+                  ? "accent"
+                  : "neutral"
+              }
+            >
+              {model.credit_cost === 0
+                ? "Free · 0 cr"
+                : `${model.credit_cost} cr${model.credit_multiplier >= 2 ? " · 2x" : ""}`}
+            </Badge>
+          )}
           {taskLabel && <Badge variant="success">{taskLabel}</Badge>}
           {model.context_length && (
             <Badge variant="neutral">{formatContextLength(model.context_length)}</Badge>
@@ -326,20 +404,22 @@ function ModelRow({
       </div>
 
       <div className="flex items-center gap-1 shrink-0">
-        <button
-          type="button"
-          onClick={onSetDefault}
-          title={isDefault ? "Default model" : "Set as default model"}
-          aria-label="Set as default model"
-          className={cn(
-            "rounded p-1 hover:bg-[var(--bg-primary)] cursor-pointer",
-            isDefault
-              ? "text-[var(--accent)]"
-              : "text-[var(--text-muted)] opacity-0 group-hover:opacity-100"
-          )}
-        >
-          <Star className={cn("h-3.5 w-3.5", isDefault && "fill-current")} />
-        </button>
+        {!locked && (
+          <button
+            type="button"
+            onClick={onSetDefault}
+            title={isDefault ? "Default model" : "Set as default model"}
+            aria-label="Set as default model"
+            className={cn(
+              "rounded p-1 hover:bg-[var(--bg-primary)] cursor-pointer",
+              isDefault
+                ? "text-[var(--accent)]"
+                : "text-[var(--text-muted)] opacity-0 group-hover:opacity-100"
+            )}
+          >
+            <Star className={cn("h-3.5 w-3.5", isDefault && "fill-current")} />
+          </button>
+        )}
         {selected && <Check className="h-4 w-4 text-[var(--accent)]" />}
       </div>
     </div>

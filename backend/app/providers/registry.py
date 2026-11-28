@@ -136,20 +136,20 @@ class ModelRegistry:
                                 auth_error = probe_err
                                 m.availability_status = AvailabilityStatus.UNAVAILABLE
                                 return None
-                            # Preserve core verified free models even if transiently rate-limited
+                            # Preserve core verified Gemini free models only when transiently rate-limited
                             if (
-                                m.model_name == "Atomic AI"
-                                or m.model_id in (
-                                    "gemini-3-flash-preview",
-                                    "gemini-3.5-flash",
-                                    "gemini-3.5-flash-lite",
-                                    "gemini-3.1-flash-lite",
-                                    "gemini-3.6-flash",
-                                    "gemma-4-26b-a4b-it",
-                                    "baidu/ernie-5.5-flash-preview:free",
-                                    "liquid/lfm-3-1.7b:free",
-                                    "particle-ai/particle-1:free",
-                                    "recursive/flint-v1.0:free",
+                                probe_err is not None
+                                and probe_err.code == "provider_rate_limited"
+                                and (
+                                    m.model_name == "Atomic AI"
+                                    or m.model_id in (
+                                        "gemini-3-flash-preview",
+                                        "gemini-3.5-flash",
+                                        "gemini-3.5-flash-lite",
+                                        "gemini-3.1-flash-lite",
+                                        "gemini-3.6-flash",
+                                        "gemma-4-26b-a4b-it",
+                                    )
                                 )
                             ):
                                 m.availability_status = AvailabilityStatus.AVAILABLE

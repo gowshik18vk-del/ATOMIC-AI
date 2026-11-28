@@ -137,7 +137,25 @@ def deduplicate_models(models: list[NormalizedModel]) -> list[NormalizedModel]:
         if m_score > e_score:
             chosen[key] = m
 
-    return sorted(chosen.values(), key=lambda m: m.model_name.lower())
+    deduped = list(chosen.values())
+    model_ids = {m.model_id.lower() for m in deduped}
+    has_concrete_flash = any(
+        mid.startswith("gemini-") and "flash" in mid and "lite" not in mid and not mid.endswith("-latest")
+        for mid in model_ids
+    )
+    has_concrete_flash_lite = any(
+        mid.startswith("gemini-") and "flash-lite" in mid and not mid.endswith("-latest")
+        for mid in model_ids
+    )
+    filtered = [
+        m
+        for m in deduped
+        if not (
+            (m.model_id.lower() == "gemini-flash-latest" and has_concrete_flash)
+            or (m.model_id.lower() == "gemini-flash-lite-latest" and has_concrete_flash_lite)
+        )
+    ]
+    return sorted(filtered, key=lambda m: m.model_name.lower())
 
 
 def assign_model_credit_metadata(model: NormalizedModel) -> NormalizedModel:

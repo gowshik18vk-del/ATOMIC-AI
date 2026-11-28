@@ -105,15 +105,37 @@ def test_credits_5000_default_referral_10000_2x_coding_and_owner_unlimited(api_c
         ),
     )
 
-    # 1. Guest starts with 5,000 credits/day
+    # 1. Guest starts with 5,000 credits/day and can only access Atomic AI
     me = api_client.get("/api/auth/me", headers={"X-Client-Id": "friend-1"}).json()
     assert me["daily_credit_limit"] == 5000
     assert me["credits_remaining_today"] == 5000
 
-    # 2. Coding model (2x = 120 cr) in Ultra Max (2x) charges 240 credits
-    chat_res = api_client.post(
+    guest_locked = api_client.post(
         "/api/chat/completions",
         headers={"X-Client-Id": "friend-1"},
+        json={
+            "provider_id": "nvidia",
+            "model_id": "mistralai/mistral-large-4-1t-a52b",
+            "prompt": "Write python",
+            "stream": False,
+        },
+    )
+    assert guest_locked.status_code == 403
+    assert guest_locked.json()["error"]["code"] == "sign_in_required"
+
+    # Guest signs in (Email / Google) to unlock all models
+    friend_login = api_client.post(
+        "/api/auth/login",
+        headers={"X-Client-Id": "friend-1"},
+        json={"email": "friend1@example.com", "name": "Friend One"},
+    )
+    assert friend_login.status_code == 200
+    friend_headers = {"Authorization": f"Bearer {friend_login.json()['token']}"}
+
+    # 2. Coding model (2x = 120 cr) in Ultra Max (2x) charges 240 credits for signed-in user
+    chat_res = api_client.post(
+        "/api/chat/completions",
+        headers=friend_headers,
         json={
             "provider_id": "nvidia",
             "model_id": "mistralai/mistral-large-4-1t-a52b",
@@ -125,10 +147,10 @@ def test_credits_5000_default_referral_10000_2x_coding_and_owner_unlimited(api_c
     assert chat_res.status_code == 200
     assert chat_res.json()["credits_charged"] == 240
 
-    # 3. Redeeming owner referral code upgrades friend to 10,000 credits/day
+    # 3. Redeeming owner referral code upgrades signed-in user to 10,000 credits/day
     ref = api_client.post(
         "/api/auth/referral",
-        headers={"X-Client-Id": "friend-1"},
+        headers=friend_headers,
         json={"code": "ATOMIC-10K"},
     )
     assert ref.status_code == 200

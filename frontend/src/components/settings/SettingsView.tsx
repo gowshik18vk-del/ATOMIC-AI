@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Download, Monitor, Moon, Sun, Trash2 } from "lucide-react";
 import { useConversations, useDeleteConversation } from "../../hooks/useConversations";
 import { useModels } from "../../hooks/useModels";
-import { usePreferences, useUpdatePreferences } from "../../hooks/useAppQueries";
+import { useAuthStatus, usePreferences, useUpdatePreferences } from "../../hooks/useAppQueries";
 import { apiClient } from "../../lib/api-client";
 import { useAppStore } from "../../store/useAppStore";
 import { Badge } from "../ui/Badge";
@@ -12,11 +12,13 @@ import { Button } from "../ui/Button";
 export function SettingsView() {
   const qc = useQueryClient();
   const { data: prefs } = usePreferences();
+  const { data: auth } = useAuthStatus();
   const { data: catalogue } = useModels();
   const { data: conversations = [] } = useConversations();
   const updatePrefs = useUpdatePreferences();
   const deleteConversation = useDeleteConversation();
-  const { setTheme } = useAppStore();
+  const { setTheme, setAuthModalOpen } = useAppStore();
+  const isGuest = auth?.auth_provider === "guest";
 
   const [tab, setTab] = useState<"general" | "appearance" | "models" | "data">("general");
   const [instructions, setInstructions] = useState<string | null>(null);
@@ -207,17 +209,36 @@ export function SettingsView() {
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-3 py-2 text-sm"
             >
               <option value="auto::auto">Auto (Free)</option>
-              {(catalogue?.models ?? []).map((m) => (
-                <option key={`${m.provider_id}::${m.model_id}`} value={`${m.provider_id}::${m.model_id}`}>
-                  {m.model_name} (Free)
-                </option>
-              ))}
+              {(catalogue?.models ?? []).map((m) => {
+                const isAtomic =
+                  m.model_name.trim().toLowerCase() === "atomic ai" ||
+                  m.model_id.toLowerCase() === "gemini-3-flash-preview";
+                const locked = isGuest && !isAtomic;
+                return (
+                  <option
+                    key={`${m.provider_id}::${m.model_id}`}
+                    value={`${m.provider_id}::${m.model_id}`}
+                    disabled={locked}
+                  >
+                    {m.model_name} {locked ? "(Sign in to unlock)" : "(Free)"}
+                  </option>
+                );
+              })}
             </select>
 
-            <div className="pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
               <Badge variant="success">
                 {catalogue?.total_free_models ?? 0} verified working free models available
               </Badge>
+              {isGuest && (
+                <button
+                  type="button"
+                  onClick={() => setAuthModalOpen(true)}
+                  className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  Sign in to unlock all models
+                </button>
+              )}
             </div>
           </div>
         )}

@@ -125,6 +125,14 @@ class QuotaGuard:
         return snap
 
 
+def is_atomic_ai_model(model: NormalizedModel) -> bool:
+    """Return True if this model is the free flagship Atomic AI model accessible to guests."""
+    return (
+        model.model_name.strip().lower() == "atomic ai"
+        or model.model_id.lower() == "gemini-3-flash-preview"
+    )
+
+
 class AutoModelSelector:
     """Intelligent Auto Model selector restricted strictly to verified zero-cost models."""
 
@@ -135,12 +143,23 @@ class AutoModelSelector:
         self,
         req: ChatCompletionRequest,
         estimated_prompt_chars: int = 0,
+        guest_only: bool = False,
     ) -> tuple[NormalizedModel, str]:
         candidates = [
             m
             for m in self.registry.get_all_free_models()
             if is_model_strictly_free(m) and m.availability_status == AvailabilityStatus.AVAILABLE
         ]
+        if guest_only:
+            atomic_candidates = [m for m in candidates if is_atomic_ai_model(m)]
+            if not atomic_candidates:
+                raise AppError(
+                    code="sign_in_required",
+                    message="Sign in with Google or Email to unlock AI models.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    retryable=False,
+                )
+            candidates = atomic_candidates
         if not candidates:
             raise AppError(
                 code="no_free_models_available",
@@ -242,9 +261,13 @@ class ProviderRouter:
         # 2. Ensure live model catalogue is loaded
         await self.registry.ensure_loaded()
 
+        is_guest = bool(user is not None and user.auth_provider == "guest")
+
         # 3. Handle Intelligent Auto Model
         if req.model_id == "auto" or req.provider_id == "auto":
-            chosen, reason = self.auto_selector.select_best(req, estimated_prompt_chars)
+            chosen, reason = self.auto_selector.select_best(
+                req, estimated_prompt_chars, guest_only=is_guest
+            )
             adapter = self.registry.get_adapter(chosen.provider_id)
             if not adapter:
                 raise AppError(
@@ -302,6 +325,15 @@ class ProviderRouter:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 provider_id=req.provider_id,
                 retryable=True,
+            )
+
+        if is_guest and not is_atomic_ai_model(model):
+            raise AppError(
+                code="sign_in_required",
+                message="Guests can use Atomic AI for free. Sign in with Google or Email to unlock all models.",
+                status_code=status.HTTP_403_FORBIDDEN,
+                provider_id=req.provider_id,
+                retryable=False,
             )
 
         if user is not None:

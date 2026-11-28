@@ -77,9 +77,18 @@ def test_chat_persists_messages_and_preserves_history_across_model_switch(api_cl
         ),
     )
 
+    # Sign in to unlock all models across providers
+    login_res = api_client.post(
+        "/api/auth/login",
+        json={"email": "persistence@example.com", "name": "Persistence Tester"},
+    )
+    assert login_res.status_code == 200
+    auth_headers = {"Authorization": f"Bearer {login_res.json()['token']}"}
+
     # Turn 1 using Groq
     r1 = api_client.post(
         "/api/chat/completions",
+        headers=auth_headers,
         json={
             "provider_id": "groq",
             "model_id": "llama-3.3-70b-versatile",
@@ -94,6 +103,7 @@ def test_chat_persists_messages_and_preserves_history_across_model_switch(api_cl
     # Turn 2 switching to Gemini in the SAME conversation
     r2 = api_client.post(
         "/api/chat/completions",
+        headers=auth_headers,
         json={
             "conversation_id": conv_id,
             "provider_id": "gemini",
