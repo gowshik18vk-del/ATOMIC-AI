@@ -7,7 +7,7 @@ from app.schemas.models import (
     ModelCapabilities,
     NormalizedModel,
 )
-from tests.conftest import json_response, make_mock_client
+from tests.conftest import json_response, make_firebase_id_token, make_mock_client
 
 
 async def test_gemini_3_flash_preview_renamed_to_atomic_ai(test_settings):
@@ -123,13 +123,20 @@ def test_credits_5000_default_referral_10000_2x_coding_and_owner_unlimited(api_c
     assert guest_locked.status_code == 403
     assert guest_locked.json()["error"]["code"] == "sign_in_required"
 
-    # Guest signs in (Email / Google) to unlock all models
+    # Guest signs in via Firebase Authentication to unlock all models
+    friend_id_token = make_firebase_id_token(
+        sub="uid-friend-1",
+        email="friend1@example.com",
+        name="Friend One",
+        provider="google.com",
+    )
     friend_login = api_client.post(
-        "/api/auth/login",
+        "/api/auth/firebase",
         headers={"X-Client-Id": "friend-1"},
-        json={"email": "friend1@example.com", "name": "Friend One"},
+        json={"id_token": friend_id_token},
     )
     assert friend_login.status_code == 200
+    assert friend_login.json()["user"]["auth_provider"] == "google"
     friend_headers = {"Authorization": f"Bearer {friend_login.json()['token']}"}
 
     # 2. Coding model (2x = 120 cr) in Ultra Max (2x) charges 240 credits for signed-in user
@@ -197,24 +204,35 @@ def test_credits_5000_default_referral_10000_2x_coding_and_owner_unlimited(api_c
     assert owner_chat.json()["credits_charged"] == 0
 
 
-def test_direct_email_login_and_atomic_ai_identity(api_client, db_session):
-    # Direct login creates new account with 5000 credits
+def test_firebase_login_and_atomic_ai_identity(api_client, db_session):
+    # Legacy custom email login route is removed
+    legacy_res = api_client.post("/api/auth/login", json={"email": "student@example.com"})
+    assert legacy_res.status_code in (404, 405)
+
+    # Firebase ID token login creates new account with 5000 credits
+    id_token = make_firebase_id_token(
+        sub="uid-student-1",
+        email="student@example.com",
+        name="Gowshik Fan",
+        provider="password",
+    )
     res = api_client.post(
-        "/api/auth/login",
-        json={"email": "student@example.com", "name": "Gowshik Fan"},
+        "/api/auth/firebase",
+        json={"id_token": id_token},
     )
     assert res.status_code == 200
     data = res.json()
     assert "token" in data
     assert data["user"]["email"] == "student@example.com"
     assert data["user"]["name"] == "Gowshik Fan"
+    assert data["user"]["auth_provider"] == "firebase"
     assert data["user"]["daily_credit_limit"] == 5000
     assert data["user"]["referral_code"].startswith("ATOMIC-")
 
-    # Repeat login with same email returns existing account
+    # Repeat Firebase login returns existing account
     res2 = api_client.post(
-        "/api/auth/login",
-        json={"email": "student@example.com"},
+        "/api/auth/firebase",
+        json={"id_token": id_token},
     )
     assert res2.status_code == 200
     assert res2.json()["user"]["user_id"] == data["user"]["user_id"]

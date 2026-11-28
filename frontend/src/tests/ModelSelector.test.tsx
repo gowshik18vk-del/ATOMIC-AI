@@ -138,8 +138,8 @@ describe("ModelSelector", () => {
       credits_remaining_today: 5000,
       referral_code: "ATOMIC-USR",
       referred_by_code: null,
-      google_login_enabled: true,
-      google_client_id: "test-client",
+      firebase_enabled: true,
+      firebase_project_id: "atomic-apex",
     });
 
     const onChange = vi.fn();
@@ -266,8 +266,8 @@ describe("ModelSelector", () => {
       credits_remaining_today: 5000,
       referral_code: "ATOMIC-ABC",
       referred_by_code: null,
-      google_login_enabled: true,
-      google_client_id: "test-client",
+      firebase_enabled: true,
+      firebase_project_id: "atomic-apex",
     });
 
     const onChange = vi.fn();

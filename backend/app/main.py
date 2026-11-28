@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import admin, auth, chat, conversations, health, models, plugins, preferences, projects
+from app.api.routes import admin, artifacts, auth, chat, conversations, health, models, plugins, preferences, projects
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
@@ -69,7 +69,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         """Add security headers and block secret enumeration."""
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         response.headers["X-XSS-Protection"] = "1; mode=block"
@@ -113,6 +114,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.include_router(models.router, prefix=api_prefix)
     app.include_router(chat.router, prefix=api_prefix)
     app.include_router(conversations.router, prefix=api_prefix)
+    app.include_router(artifacts.router, prefix=api_prefix)
     app.include_router(projects.router, prefix=api_prefix)
     app.include_router(preferences.router, prefix=api_prefix)
     app.include_router(plugins.router, prefix=api_prefix)

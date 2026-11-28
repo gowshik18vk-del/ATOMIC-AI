@@ -101,3 +101,31 @@
   background-color: var(--accent);
   animation: atomic-blink 0.9s infinite;
 }
+
+@keyframes atomic-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.atomic-shimmer-bar {
+  position: relative;
+  overflow: hidden;
+}
+
+.atomic-shimmer-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.14),
+    transparent
+  );
+  animation: atomic-shimmer 1.6s infinite;
+}

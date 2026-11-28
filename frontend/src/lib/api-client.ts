@@ -1,4 +1,5 @@
 import type {
+  ArtifactItem,
   AuthSessionResponse,
   AuthStatus,
   Conversation,
@@ -85,15 +86,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const apiClient = {
   // Auth & Credits
   getMe: () => request<AuthStatus>("/auth/me"),
-  loginDirect: (payload: { email: string; name?: string; password?: string }) =>
-    request<AuthSessionResponse>("/auth/login", {
+  loginWithFirebase: (idToken: string) =>
+    request<AuthSessionResponse>("/auth/firebase", {
       method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  loginWithGoogle: (credential: string) =>
-    request<AuthSessionResponse>("/auth/google", {
-      method: "POST",
-      body: JSON.stringify({ credential }),
+      body: JSON.stringify({ id_token: idToken }),
     }),
   loginAsOwner: (payload: { token: string; email?: string; name?: string }) =>
     request<AuthSessionResponse>("/auth/owner", {
@@ -194,11 +190,24 @@ export interface StreamDoneEvent {
   model_name: string;
   usage: TokenUsage;
   latency_ms: number;
+  artifact?: ArtifactItem | null;
+}
+
+export interface StreamArtifactStartEvent {
+  project_type: "website" | "game" | "application";
+  stage: string;
+}
+
+export interface StreamArtifactStageEvent {
+  stage: string;
 }
 
 export interface StreamHandlers {
   onMeta?: (meta: StreamMetaEvent) => void;
   onDelta?: (text: string) => void;
+  onArtifactStart?: (ev: StreamArtifactStartEvent) => void;
+  onArtifactStage?: (ev: StreamArtifactStageEvent) => void;
+  onArtifactReady?: (artifact: ArtifactItem) => void;
   onDone?: (done: StreamDoneEvent) => void;
   onError?: (err: NormalizedApiError) => void;
 }
@@ -271,6 +280,12 @@ export async function streamChatCompletion(
           const parsed = JSON.parse(rawData);
           if (currentEvent === "meta") handlers.onMeta?.(parsed as StreamMetaEvent);
           else if (currentEvent === "delta") handlers.onDelta?.(parsed.text ?? "");
+          else if (currentEvent === "artifact_start")
+            handlers.onArtifactStart?.(parsed as StreamArtifactStartEvent);
+          else if (currentEvent === "artifact_stage")
+            handlers.onArtifactStage?.(parsed as StreamArtifactStageEvent);
+          else if (currentEvent === "artifact_ready")
+            handlers.onArtifactReady?.(parsed as ArtifactItem);
           else if (currentEvent === "done") handlers.onDone?.(parsed as StreamDoneEvent);
           else if (currentEvent === "error") handlers.onError?.(parsed as NormalizedApiError);
         } catch {

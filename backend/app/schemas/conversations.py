@@ -3,6 +3,8 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
+from app.schemas.artifacts import ArtifactOut
+
 
 class MessageOut(BaseModel):
     id: str
@@ -14,6 +16,7 @@ class MessageOut(BaseModel):
     attachments: Optional[list[dict[str, Any]]] = None
     token_usage: Optional[dict[str, Any]] = None
     error_message: Optional[str] = None
+    artifact: Optional[ArtifactOut] = None
     created_at: datetime
 
     model_config = {"from_attributes": True}

@@ -9,7 +9,7 @@ from app.schemas.models import (
     ModelCapabilities,
     NormalizedModel,
 )
-from tests.conftest import json_response, make_mock_client
+from tests.conftest import json_response, make_firebase_id_token, make_mock_client
 
 
 def test_chat_persists_messages_and_preserves_history_across_model_switch(api_client):
@@ -77,10 +77,17 @@ def test_chat_persists_messages_and_preserves_history_across_model_switch(api_cl
         ),
     )
 
-    # Sign in to unlock all models across providers
+    # Sign in via Firebase to unlock all models across providers
     login_res = api_client.post(
-        "/api/auth/login",
-        json={"email": "persistence@example.com", "name": "Persistence Tester"},
+        "/api/auth/firebase",
+        json={
+            "id_token": make_firebase_id_token(
+                sub="uid-persist-1",
+                email="persistence@example.com",
+                name="Persistence Tester",
+                provider="google.com",
+            )
+        },
     )
     assert login_res.status_code == 200
     auth_headers = {"Authorization": f"Bearer {login_res.json()['token']}"}

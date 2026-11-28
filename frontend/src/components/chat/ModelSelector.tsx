@@ -55,7 +55,6 @@ export function getModelCategory(model: NormalizedModel): ModelCategory {
   if (
     model.recommended_task === "coding" ||
     model.recommended_task === "deep_research" ||
-    model.capabilities.reasoning ||
     /(mistral-large|nemotron-3-ultra|nemotron-3-nano|nemotron-3\.5-super|deepseek-r1|qwen3|coder)/i.test(
       combined
     )
@@ -67,6 +66,9 @@ export function getModelCategory(model: NormalizedModel): ModelCategory {
     /(flash|lite|bolt|lightning|mini|1\.7b|xs)/i.test(combined)
   ) {
     return "Fast & Lite";
+  }
+  if (model.capabilities.reasoning) {
+    return "Coding & Reasoning";
   }
   return "General & Multimodal";
 }

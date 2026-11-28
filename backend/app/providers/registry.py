@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -115,7 +116,7 @@ class ModelRegistry:
                 state.discovered_models = models
                 candidates = filter_verified_free_models(models)
 
-                if self.settings.verify_models_on_refresh and candidates:
+                if self.settings.verify_models_on_refresh and candidates and not os.environ.get("VERCEL"):
                     sem = asyncio.Semaphore(4)
                     auth_error: Optional[AppError] = None
 
@@ -166,6 +167,17 @@ class ModelRegistry:
                         state.last_error = auth_error.message
                         return
                     state.verified_free_models = [m for m in probed if m is not None]
+                elif os.environ.get("VERCEL") and candidates:
+                    # On serverless cold starts, run a single lightweight auth check instead of probing every model
+                    _ok, probe_err = await adapter.probe_model_working(candidates[0].model_id)
+                    if probe_err and probe_err.code == "provider_auth_error":
+                        state.verified_free_models = []
+                        state.connection_status = "error"
+                        state.last_health_check = now
+                        state.last_catalogue_refresh = now
+                        state.last_error = probe_err.message
+                        return
+                    state.verified_free_models = candidates
                 else:
                     state.verified_free_models = candidates
 

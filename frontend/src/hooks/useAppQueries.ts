@@ -10,22 +10,10 @@ export function useAuthStatus() {
   });
 }
 
-export function useDirectLogin() {
+export function useFirebaseLogin() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { email: string; name?: string; password?: string }) =>
-      apiClient.loginDirect(payload),
-    onSuccess: (res) => {
-      setStoredSessionToken(res.token);
-      qc.setQueryData(["auth"], res.user);
-    },
-  });
-}
-
-export function useGoogleLogin() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (credential: string) => apiClient.loginWithGoogle(credential),
+    mutationFn: (idToken: string) => apiClient.loginWithFirebase(idToken),
     onSuccess: (res) => {
       setStoredSessionToken(res.token);
       qc.setQueryData(["auth"], res.user);

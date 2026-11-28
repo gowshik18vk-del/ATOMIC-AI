@@ -8,10 +8,12 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
+import type { PendingArtifactState } from "../../hooks/useChatStream";
 import { useModels } from "../../hooks/useModels";
 import { formatTimestamp } from "../../lib/utils";
-import type { ChatMessage, NormalizedApiError } from "../../types/api";
+import type { ArtifactItem, ChatMessage, NormalizedApiError } from "../../types/api";
 import { Badge } from "../ui/Badge";
+import { ArtifactLoadingCard, ArtifactPreviewCard } from "./ArtifactPreviewCard";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 
 interface MessageListProps {
@@ -19,6 +21,8 @@ interface MessageListProps {
   isStreaming: boolean;
   pendingUserContent: string | null;
   pendingAssistantContent: string;
+  pendingArtifact?: PendingArtifactState | null;
+  completedArtifact?: ArtifactItem | null;
   activeModelName: string | null;
   activeProviderName: string | null;
   autoReason: string | null;
@@ -34,6 +38,8 @@ export function MessageList({
   isStreaming,
   pendingUserContent,
   pendingAssistantContent,
+  pendingArtifact,
+  completedArtifact,
   activeModelName,
   activeProviderName,
   autoReason,
@@ -143,6 +149,8 @@ export function MessageList({
 
                 <MarkdownRenderer content={msg.content} />
 
+                {msg.artifact && <ArtifactPreviewCard artifact={msg.artifact} />}
+
                 {msg.error_message && (
                   <div className="mt-2 text-xs text-[var(--warning)]">{msg.error_message}</div>
                 )}
@@ -240,14 +248,21 @@ export function MessageList({
             {pendingAssistantContent ? (
               <>
                 <MarkdownRenderer content={pendingAssistantContent} />
-                <span className="streaming-cursor" aria-hidden="true" />
+                {!pendingArtifact && <span className="streaming-cursor" aria-hidden="true" />}
               </>
-            ) : (
+            ) : !pendingArtifact ? (
               <span className="inline-flex items-center gap-2 text-sm text-[var(--text-muted)]">
                 Generating response
                 <span className="streaming-cursor" aria-hidden="true" />
               </span>
+            ) : null}
+            {pendingArtifact && (
+              <ArtifactLoadingCard
+                projectType={pendingArtifact.project_type}
+                stage={pendingArtifact.stage}
+              />
             )}
+            {completedArtifact && <ArtifactPreviewCard artifact={completedArtifact} />}
           </div>
         </div>
       )}

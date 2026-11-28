@@ -1,12 +1,21 @@
 import hmac
+import json
 import secrets
+import time
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
+import jwt
 from fastapi import status
+from jwt.algorithms import RSAAlgorithm
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+
+FIREBASE_JWKS_URL = (
+    "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"
+)
+_FIREBASE_JWKS_CACHE: dict[str, Any] = {"keys": {}, "expires_at": 0.0}
 
 from app.core.config import Settings
 from app.core.errors import AppError
@@ -104,7 +113,7 @@ def to_auth_status(db: Session, user: UserAccount, settings: Settings) -> AuthSt
     used = get_credits_used_today(db, user.id)
     is_unlim = bool(user.is_unlimited or user.is_owner)
     remaining = None if is_unlim else max(0, user.daily_credit_limit - used)
-    client_id = (settings.google_client_id or "").strip()
+    project_id = (settings.firebase_project_id or "").strip()
     return AuthStatusOut(
         user_id=user.id,
         name=user.name,
@@ -118,71 +127,161 @@ def to_auth_status(db: Session, user: UserAccount, settings: Settings) -> AuthSt
         credits_remaining_today=remaining,
         referral_code=user.referral_code,
         referred_by_code=user.referred_by_code,
-        google_login_enabled=bool(client_id),
-        google_client_id=client_id or None,
+        firebase_enabled=bool(project_id),
+        firebase_project_id=project_id or None,
     )
 
 
-async def login_with_google(
-    db: Session,
-    settings: Settings,
-    credential: str,
-    guest_client_id: str,
-) -> tuple[str, UserAccount]:
-    if not (settings.google_client_id or "").strip():
+async def _fetch_firebase_jwks(
+    force_refresh: bool = False,
+    http_client: Optional[httpx.AsyncClient] = None,
+) -> dict[str, dict[str, Any]]:
+    now = time.time()
+    if not force_refresh and _FIREBASE_JWKS_CACHE["keys"] and now < _FIREBASE_JWKS_CACHE["expires_at"]:
+        return _FIREBASE_JWKS_CACHE["keys"]
+
+    owns_client = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=10.0)
+    try:
+        resp = await client.get(FIREBASE_JWKS_URL)
+    except Exception as exc:
         raise AppError(
-            code="google_login_not_configured",
-            message="Google login is not configured on the server yet (missing GOOGLE_CLIENT_ID).",
+            code="firebase_auth_network_error",
+            message="Could not reach Firebase authentication certificate service.",
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        ) from exc
+    finally:
+        if owns_client:
+            await client.aclose()
+
+    if resp.status_code != 200:
+        raise AppError(
+            code="firebase_certs_unavailable",
+            message="Firebase public certificates are temporarily unavailable.",
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        )
+
+    body = resp.json()
+    keys_map: dict[str, dict[str, Any]] = {}
+    for item in body.get("keys") or []:
+        kid = item.get("kid")
+        if kid:
+            keys_map[str(kid)] = item
+
+    if not keys_map:
+        raise AppError(
+            code="firebase_certs_empty",
+            message="Firebase public certificates were empty.",
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        )
+
+    _FIREBASE_JWKS_CACHE["keys"] = keys_map
+    _FIREBASE_JWKS_CACHE["expires_at"] = now + 3600.0
+    return keys_map
+
+
+async def verify_firebase_id_token(
+    id_token: str,
+    project_id: str,
+    http_client: Optional[httpx.AsyncClient] = None,
+) -> dict[str, Any]:
+    if not project_id:
+        raise AppError(
+            code="firebase_not_configured",
+            message="Firebase Authentication is not configured on the server (missing FIREBASE_PROJECT_ID).",
             status_code=status.HTTP_400_BAD_REQUEST,
         )
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                "https://oauth2.googleapis.com/tokeninfo",
-                params={"id_token": credential},
-            )
+        header = jwt.get_unverified_header(id_token)
     except Exception as exc:
         raise AppError(
-            code="google_auth_network_error",
-            message="Could not reach Google authentication service.",
-            status_code=status.HTTP_502_BAD_GATEWAY,
+            code="invalid_firebase_token",
+            message="Invalid Firebase ID token header.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
         ) from exc
 
-    if resp.status_code != 200:
+    kid = str(header.get("kid") or "").strip()
+    if not kid:
         raise AppError(
-            code="invalid_google_token",
-            message="Google sign-in token verification failed.",
+            code="invalid_firebase_token",
+            message="Firebase ID token is missing key ID.",
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
 
-    info = resp.json()
-    aud = str(info.get("aud") or "")
-    if aud != settings.google_client_id.strip():
+    keys_map = await _fetch_firebase_jwks(force_refresh=False, http_client=http_client)
+    jwk_dict = keys_map.get(kid)
+    if not jwk_dict:
+        keys_map = await _fetch_firebase_jwks(force_refresh=True, http_client=http_client)
+        jwk_dict = keys_map.get(kid)
+    if not jwk_dict:
         raise AppError(
-            code="google_audience_mismatch",
-            message="Google token audience does not match this application.",
+            code="invalid_firebase_token",
+            message="Firebase ID token signing key could not be verified.",
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
 
-    email = str(info.get("email") or "").strip().lower()
-    sub = str(info.get("sub") or "").strip()
-    if not email or not sub or str(info.get("email_verified")).lower() != "true":
+    try:
+        public_key = RSAAlgorithm.from_jwk(json.dumps(jwk_dict))
+        claims = jwt.decode(
+            id_token,
+            key=public_key,
+            algorithms=["RS256"],
+            audience=project_id,
+            issuer=f"https://securetoken.google.com/{project_id}",
+        )
+    except jwt.ExpiredSignatureError as exc:
         raise AppError(
-            code="unverified_google_email",
-            message="A verified Google email address is required.",
+            code="firebase_token_expired",
+            message="Your Firebase session expired. Please sign in again.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        ) from exc
+    except Exception as exc:
+        raise AppError(
+            code="invalid_firebase_token",
+            message="Firebase ID token verification failed.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        ) from exc
+
+    uid = str(claims.get("sub") or "").strip()
+    if not uid:
+        raise AppError(
+            code="invalid_firebase_token",
+            message="Firebase ID token is missing user subject.",
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
+    return claims
 
-    name = str(info.get("name") or email.split("@")[0]).strip()
-    avatar = str(info.get("picture") or "").strip() or None
+
+async def login_with_firebase(
+    db: Session,
+    settings: Settings,
+    id_token: str,
+    guest_client_id: str,
+    http_client: Optional[httpx.AsyncClient] = None,
+) -> tuple[str, UserAccount]:
+    ensure_owner_referral_account(db, settings)
+    project_id = (settings.firebase_project_id or "").strip()
+    claims = await verify_firebase_id_token(id_token, project_id, http_client=http_client)
+
+    uid = str(claims["sub"]).strip()
+    email = str(claims.get("email") or "").strip().lower() or None
+    fallback_name = email.split("@")[0].replace(".", " ").title() if email else "ATOMIC User"
+    name = str(claims.get("name") or fallback_name).strip() or fallback_name
+    avatar = str(claims.get("picture") or "").strip() or None
+    fb_meta = claims.get("firebase") if isinstance(claims.get("firebase"), dict) else {}
+    sign_in_provider = str(fb_meta.get("sign_in_provider") or "firebase")
+    auth_provider = "google" if sign_in_provider == "google.com" else "firebase"
+
     owner_email = (settings.owner_email or "").strip().lower()
-    is_owner = bool(owner_email and hmac.compare_digest(email, owner_email))
+    is_owner = bool(owner_email and email and hmac.compare_digest(email, owner_email))
 
-    user_id = "owner-primary" if is_owner else f"google:{sub}"
-    acct = db.get(UserAccount, user_id) or db.scalar(select(UserAccount).where(UserAccount.email == email))
+    user_id = "owner-primary" if is_owner else f"firebase:{uid}"
+    acct = db.get(UserAccount, user_id)
+    if not acct and email:
+        acct = db.scalar(select(UserAccount).where(UserAccount.email == email))
 
-    guest = db.get(UserAccount, guest_client_id)
+    guest = db.get(UserAccount, guest_client_id) if guest_client_id else None
     inherited_ref = guest.referred_by_code if guest and guest.referred_by_code else None
     inherited_limit = (
         max(settings.default_daily_credits, guest.daily_credit_limit)
@@ -192,12 +291,14 @@ async def login_with_google(
 
     if not acct:
         code = settings.owner_referral_code if is_owner else _generate_referral_code()
+        while db.scalar(select(UserAccount).where(UserAccount.referral_code == code)):
+            code = _generate_referral_code()
         acct = UserAccount(
             id=user_id,
             email=email,
             name=name,
             avatar_url=avatar,
-            auth_provider="google",
+            auth_provider=auth_provider,
             is_owner=is_owner,
             is_unlimited=is_owner,
             daily_credit_limit=inherited_limit,
@@ -206,10 +307,12 @@ async def login_with_google(
         )
         db.add(acct)
     else:
-        acct.email = email
+        if email:
+            acct.email = email
         acct.name = name
-        acct.avatar_url = avatar
-        acct.auth_provider = "google"
+        if avatar:
+            acct.avatar_url = avatar
+        acct.auth_provider = auth_provider
         if is_owner:
             acct.is_owner = True
             acct.is_unlimited = True
@@ -287,69 +390,3 @@ def apply_referral_code(
     db.commit()
     db.refresh(user)
     return user
-
-
-def login_or_register_direct(
-    db: Session,
-    settings: Settings,
-    email: str,
-    name: Optional[str] = None,
-    guest_client_id: str = "anonymous",
-) -> tuple[str, UserAccount]:
-    ensure_owner_referral_account(db, settings)
-    clean_email = email.strip().lower()
-    if not clean_email or "@" not in clean_email or "." not in clean_email.split("@")[-1]:
-        raise AppError(
-            code="invalid_email",
-            message="Please provide a valid email address.",
-            status_code=status.HTTP_400_BAD_REQUEST,
-        )
-
-    is_owner_match = bool(
-        settings.owner_email and settings.owner_email.strip().lower() == clean_email
-    )
-
-    existing = db.scalar(select(UserAccount).where(UserAccount.email == clean_email))
-    if existing:
-        if is_owner_match and not existing.is_owner:
-            existing.is_owner = True
-            existing.is_unlimited = True
-            db.commit()
-            db.refresh(existing)
-        token = create_session_token(existing.id, settings.auth_secret)
-        return token, existing
-
-    display_name = (name or "").strip()
-    if not display_name:
-        display_name = clean_email.split("@")[0].replace(".", " ").title()
-
-    code = _generate_referral_code()
-    while db.scalar(select(UserAccount).where(UserAccount.referral_code == code)):
-        code = _generate_referral_code()
-
-    guest_acct = db.get(UserAccount, guest_client_id) if guest_client_id else None
-    daily_limit = (
-        guest_acct.daily_credit_limit
-        if guest_acct and guest_acct.daily_credit_limit > settings.default_daily_credits
-        else settings.default_daily_credits
-    )
-    referred_by = guest_acct.referred_by_code if guest_acct else None
-
-    user_id = f"usr_{secrets.token_hex(8)}"
-    new_user = UserAccount(
-        id=user_id,
-        email=clean_email,
-        name=display_name,
-        auth_provider="email",
-        is_owner=is_owner_match,
-        is_unlimited=is_owner_match,
-        daily_credit_limit=daily_limit,
-        referral_code=code,
-        referred_by_code=referred_by,
-    )
-    db.add(new_user)
-    db.commit()
-    db.refresh(new_user)
-
-    token = create_session_token(new_user.id, settings.auth_secret)
-    return token, new_user

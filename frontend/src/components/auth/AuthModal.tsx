@@ -1,33 +1,22 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Gift, Infinity as InfinityIcon, LogIn, LogOut, Mail, ShieldCheck, X } from "lucide-react";
 import {
   useApplyReferral,
   useAuthStatus,
-  useDirectLogin,
-  useGoogleLogin,
+  useFirebaseLogin,
   useOwnerLogin,
 } from "../../hooks/useAppQueries";
 import { setStoredSessionToken } from "../../lib/api-client";
+import {
+  signInWithEmailFirebase,
+  signInWithGoogleFirebase,
+  signOutFirebase,
+  signUpWithEmailFirebase,
+} from "../../lib/firebase";
 import { useAppStore } from "../../store/useAppStore";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-
-declare global {
-  interface Window {
-    google?: {
-      accounts: {
-        id: {
-          initialize: (cfg: {
-            client_id: string;
-            callback: (res: { credential: string }) => void;
-          }) => void;
-          renderButton: (el: HTMLElement, opts: Record<string, unknown>) => void;
-        };
-      };
-    };
-  }
-}
 
 function GoogleIcon({ className = "h-4 w-4" }: { className?: string }) {
   return (
@@ -55,55 +44,21 @@ function GoogleIcon({ className = "h-4 w-4" }: { className?: string }) {
 export function AuthModal() {
   const { authModalOpen, setAuthModalOpen } = useAppStore();
   const { data: auth } = useAuthStatus();
-  const googleLogin = useGoogleLogin();
+  const firebaseLogin = useFirebaseLogin();
   const ownerLogin = useOwnerLogin();
   const applyReferral = useApplyReferral();
-  const directLogin = useDirectLogin();
   const qc = useQueryClient();
 
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [emailInput, setEmailInput] = useState("");
+  const [passwordInput, setPasswordInput] = useState("");
   const [nameInput, setNameInput] = useState("");
   const [referralInput, setReferralInput] = useState("");
   const [ownerToken, setOwnerToken] = useState("");
   const [showOwnerForm, setShowOwnerForm] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const googleBtnRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!authModalOpen || !auth?.google_login_enabled || !auth.google_client_id) return;
-
-    const renderBtn = () => {
-      if (!window.google?.accounts?.id || !googleBtnRef.current) return;
-      googleBtnRef.current.innerHTML = "";
-      window.google.accounts.id.initialize({
-        client_id: auth.google_client_id!,
-        callback: (res) => {
-          googleLogin.mutate(res.credential, {
-            onSuccess: () => setFeedback("Signed in with Google."),
-            onError: (err) => setFeedback((err as Error).message),
-          });
-        },
-      });
-      window.google.accounts.id.renderButton(googleBtnRef.current, {
-        theme: "outline",
-        size: "large",
-        width: 320,
-      });
-    };
-
-    if (window.google?.accounts?.id) {
-      renderBtn();
-      return;
-    }
-
-    const script = document.createElement("script");
-    script.src = "https://accounts.google.com/gsi/client";
-    script.async = true;
-    script.defer = true;
-    script.onload = renderBtn;
-    document.head.appendChild(script);
-  }, [authModalOpen, auth?.google_login_enabled, auth?.google_client_id, googleLogin]);
 
   if (!authModalOpen) return null;
 
@@ -118,10 +73,48 @@ export function AuthModal() {
     setTimeout(() => setCopiedLink(false), 1800);
   };
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
+    await signOutFirebase();
     setStoredSessionToken(null);
     qc.invalidateQueries({ queryKey: ["auth"] });
     setFeedback("Signed out to guest workspace.");
+  };
+
+  const handleGoogleSignIn = async () => {
+    setFeedback(null);
+    setAuthBusy(true);
+    try {
+      const idToken = await signInWithGoogleFirebase();
+      if (!idToken) return; // Redirect flow initiated
+      await firebaseLogin.mutateAsync(idToken);
+      setFeedback("Signed in with Google.");
+    } catch (err) {
+      setFeedback((err as Error).message || "Google sign-in failed.");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleEmailAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailInput.trim() || !passwordInput || authBusy) return;
+    setFeedback(null);
+    setAuthBusy(true);
+    try {
+      const idToken =
+        authMode === "signup"
+          ? await signUpWithEmailFirebase(emailInput.trim(), passwordInput, nameInput)
+          : await signInWithEmailFirebase(emailInput.trim(), passwordInput);
+      await firebaseLogin.mutateAsync(idToken);
+      setEmailInput("");
+      setPasswordInput("");
+      setNameInput("");
+      setFeedback(authMode === "signup" ? "Account created and signed in!" : "Signed in successfully!");
+    } catch (err) {
+      setFeedback((err as Error).message || "Authentication failed.");
+    } finally {
+      setAuthBusy(false);
+    }
   };
 
   return (
@@ -192,35 +185,19 @@ export function AuthModal() {
           </div>
         )}
 
-        {/* Authentication Methods (Only show if not signed in) */}
+        {/* Firebase Authentication Methods (Only show if not signed in) */}
         {(!auth || auth.auth_provider === "guest" || !auth.email) && (
           <div className="space-y-4">
-            {/* Google Login (Primary) */}
-            <div className="space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                <GoogleIcon className="h-4 w-4" />
-                <span>Continue with Google</span>
-              </div>
-              {auth?.google_login_enabled ? (
-                <div className="flex justify-center py-1">
-                  <div ref={googleBtnRef} className="min-h-[44px]" />
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    disabled
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-4 py-2.5 text-xs font-medium text-[var(--text-muted)] opacity-75 cursor-not-allowed"
-                  >
-                    <GoogleIcon className="h-4 w-4 opacity-60" />
-                    <span>Continue with Google</span>
-                  </button>
-                  <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
-                    Requires <code className="rounded bg-[var(--bg-secondary)] px-1 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">GOOGLE_CLIENT_ID</code> in Vercel Environment Variables to activate 1-click Google Sign-In.
-                  </p>
-                </div>
-              )}
-            </div>
+            {/* Firebase Google Sign-In (Primary) */}
+            <button
+              type="button"
+              disabled={authBusy || firebaseLogin.isPending}
+              onClick={handleGoogleSignIn}
+              className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-primary)] px-4 py-2.5 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <GoogleIcon className="h-4 w-4" />
+              <span>{authBusy ? "Connecting to Google..." : "Continue with Google"}</span>
+            </button>
 
             {/* Divider */}
             <div className="relative flex items-center justify-center">
@@ -230,43 +207,52 @@ export function AuthModal() {
               </span>
             </div>
 
-            {/* Direct Email Sign-In / Register */}
+            {/* Firebase Email & Password Sign-In / Sign-Up */}
             <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!emailInput.trim() || directLogin.isPending) return;
-                directLogin.mutate(
-                  { email: emailInput.trim(), name: nameInput.trim() || undefined },
-                  {
-                    onSuccess: () => {
-                      setFeedback("Signed in successfully!");
-                      setEmailInput("");
-                      setNameInput("");
-                    },
-                    onError: (err) => setFeedback((err as Error).message),
-                  }
-                );
-              }}
+              onSubmit={handleEmailAuth}
               className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-3.5"
             >
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                <Mail className="h-4 w-4 text-[var(--accent)]" />
-                <span>Continue with Email</span>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                  <Mail className="h-4 w-4 text-[var(--accent)]" />
+                  <span>{authMode === "signup" ? "Create Account" : "Sign In with Email"}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode((m) => (m === "signin" ? "signup" : "signin"));
+                    setFeedback(null);
+                  }}
+                  className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  {authMode === "signin" ? "Need an account? Sign up" : "Have an account? Sign in"}
+                </button>
               </div>
               <div className="space-y-2">
+                {authMode === "signup" && (
+                  <input
+                    type="text"
+                    value={nameInput}
+                    onChange={(e) => setNameInput(e.target.value)}
+                    placeholder="Your name (optional)"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                )}
                 <input
                   type="email"
                   required
                   value={emailInput}
                   onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder="Enter your email (e.g. gowshik18vk@gmail.com)"
+                  placeholder="Email address"
                   className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
                 />
                 <input
-                  type="text"
-                  value={nameInput}
-                  onChange={(e) => setNameInput(e.target.value)}
-                  placeholder="Your name (optional)"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder="Password (min 6 characters)"
                   className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </div>
@@ -274,11 +260,17 @@ export function AuthModal() {
                 type="submit"
                 variant="primary"
                 size="sm"
-                disabled={!emailInput.trim() || directLogin.isPending}
+                disabled={!emailInput.trim() || passwordInput.length < 6 || authBusy || firebaseLogin.isPending}
                 className="w-full justify-center"
               >
                 <LogIn className="h-3.5 w-3.5" />
-                <span>{directLogin.isPending ? "Signing in..." : "Continue with Email"}</span>
+                <span>
+                  {authBusy || firebaseLogin.isPending
+                    ? "Signing in..."
+                    : authMode === "signup"
+                      ? "Create Account"
+                      : "Sign In"}
+                </span>
               </Button>
             </form>
           </div>

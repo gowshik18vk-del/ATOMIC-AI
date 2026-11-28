@@ -26,8 +26,8 @@ export interface AuthStatus {
   credits_remaining_today: number | null;
   referral_code: string;
   referred_by_code: string | null;
-  google_login_enabled: boolean;
-  google_client_id: string | null;
+  firebase_enabled: boolean;
+  firebase_project_id: string | null;
 }
 
 export interface AuthSessionResponse {
@@ -104,6 +104,28 @@ export interface TokenUsage {
   total_tokens: number;
 }
 
+export interface ArtifactFile {
+  path: string;
+  content: string;
+  language: string;
+}
+
+export interface ArtifactItem {
+  id: string;
+  conversation_id: string;
+  message_id: string;
+  title: string;
+  description: string;
+  project_type: "website" | "game" | "application";
+  runtime_type: string;
+  entry_file: string;
+  files: ArtifactFile[];
+  revision: number;
+  parent_artifact_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ChatMessage {
   id: string;
   conversation_id: string;
@@ -114,6 +136,7 @@ export interface ChatMessage {
   attachments: AttachmentItem[] | null;
   token_usage: TokenUsage | null;
   error_message: string | null;
+  artifact?: ArtifactItem | null;
   created_at: string;
 }
 

@@ -2,13 +2,20 @@ import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { streamChatCompletion } from "../lib/api-client";
-import type { AttachmentItem, NormalizedApiError, TokenUsage } from "../types/api";
+import type { ArtifactItem, AttachmentItem, NormalizedApiError, TokenUsage } from "../types/api";
+
+export interface PendingArtifactState {
+  project_type: "website" | "game" | "application";
+  stage: string;
+}
 
 export interface ActiveStreamState {
   isStreaming: boolean;
   conversationId: string | null;
   pendingUserContent: string | null;
   pendingAssistantContent: string;
+  pendingArtifact: PendingArtifactState | null;
+  completedArtifact: ArtifactItem | null;
   activeProviderId: string | null;
   activeProviderName: string | null;
   activeModelId: string | null;
@@ -23,6 +30,8 @@ const INITIAL_STREAM: ActiveStreamState = {
   conversationId: null,
   pendingUserContent: null,
   pendingAssistantContent: "",
+  pendingArtifact: null,
+  completedArtifact: null,
   activeProviderId: null,
   activeProviderName: null,
   activeModelId: null,
@@ -114,6 +123,27 @@ export function useChatStream() {
                 pendingAssistantContent: s.pendingAssistantContent + text,
               }));
             },
+            onArtifactStart: (ev) => {
+              setStreamState((s) => ({
+                ...s,
+                pendingArtifact: { project_type: ev.project_type, stage: ev.stage },
+              }));
+            },
+            onArtifactStage: (ev) => {
+              setStreamState((s) => ({
+                ...s,
+                pendingArtifact: s.pendingArtifact
+                  ? { ...s.pendingArtifact, stage: ev.stage }
+                  : { project_type: "website", stage: ev.stage },
+              }));
+            },
+            onArtifactReady: (artifact) => {
+              setStreamState((s) => ({
+                ...s,
+                pendingArtifact: null,
+                completedArtifact: artifact,
+              }));
+            },
             onDone: (done) => {
               setStreamState((s) => ({
                 ...s,
@@ -121,6 +151,8 @@ export function useChatStream() {
                 lastUsage: done.usage,
                 pendingUserContent: null,
                 pendingAssistantContent: "",
+                pendingArtifact: null,
+                completedArtifact: null,
               }));
               qc.invalidateQueries({ queryKey: ["conversations"] });
               qc.invalidateQueries({ queryKey: ["conversation", done.conversation_id] });

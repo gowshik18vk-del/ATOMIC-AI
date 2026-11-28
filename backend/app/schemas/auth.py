@@ -16,8 +16,8 @@ class AuthStatusOut(BaseModel):
     credits_remaining_today: Optional[int] = None
     referral_code: str
     referred_by_code: Optional[str] = None
-    google_login_enabled: bool = False
-    google_client_id: Optional[str] = None
+    firebase_enabled: bool = True
+    firebase_project_id: Optional[str] = None
 
 
 class AuthSessionResponse(BaseModel):
@@ -25,14 +25,8 @@ class AuthSessionResponse(BaseModel):
     user: AuthStatusOut
 
 
-class DirectLoginRequest(BaseModel):
-    email: str = Field(..., min_length=3, max_length=255)
-    name: Optional[str] = Field(default=None, max_length=160)
-    password: Optional[str] = Field(default=None, max_length=120)
-
-
-class GoogleLoginRequest(BaseModel):
-    credential: str = Field(..., min_length=10, max_length=8192)
+class FirebaseLoginRequest(BaseModel):
+    id_token: str = Field(..., min_length=20, max_length=16384)
 
 
 class OwnerLoginRequest(BaseModel):

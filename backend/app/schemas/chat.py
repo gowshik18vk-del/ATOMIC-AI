@@ -2,6 +2,8 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from app.schemas.artifacts import ArtifactOut
+
 
 class AttachmentItem(BaseModel):
     name: str = Field(..., max_length=255)
@@ -54,4 +56,5 @@ class ChatCompletionResponse(BaseModel):
     credits_charged: int = 0
     auto_selected: bool = False
     auto_reason: Optional[str] = None
+    artifact: Optional[ArtifactOut] = None
     metadata: dict[str, Any] = Field(default_factory=dict)

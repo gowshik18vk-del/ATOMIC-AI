@@ -9,12 +9,21 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.db.models import Conversation, Message, Project, ProjectFile, UsageLedger, UserAccount
+from app.db.models import Artifact, Conversation, Message, Project, ProjectFile, UsageLedger, UserAccount
 from app.providers.base import ProviderCompletionRequest
 from app.providers.eligibility import compute_effective_credits
 from app.providers.registry import ModelRegistry
 from app.providers.router import ProviderRouter, RoutedTarget
+from app.schemas.artifacts import ArtifactOut
 from app.schemas.chat import ChatCompletionRequest, ChatCompletionResponse, UsageMetadata
+from app.services.artifact_service import (
+    ArtifactIntent,
+    build_artifact_system_instruction,
+    detect_artifact_intent,
+    get_latest_conversation_artifact,
+    parse_artifact_response,
+    save_artifact,
+)
 from app.services.preferences_service import get_or_create_preferences, record_recently_used_model
 
 
@@ -244,11 +253,24 @@ class ChatService:
         conv: Conversation,
         history: list[dict[str, Any]],
         stream: bool,
+        artifact_intent: Optional[ArtifactIntent] = None,
+        existing_artifact: Optional[Artifact] = None,
     ) -> ProviderCompletionRequest:
         system_instruction = _build_effective_system_instruction(db, req, conv.project_id)
+        if artifact_intent:
+            artifact_instr = build_artifact_system_instruction(
+                artifact_intent,
+                existing_artifact if artifact_intent.is_modification else None,
+            )
+            system_instruction = (
+                f"{system_instruction}\n\n{artifact_instr}" if system_instruction else artifact_instr
+            )
+
         supported = set(target.model.supported_parameters or [])
         temperature = req.temperature
         max_tokens = req.max_tokens
+        if artifact_intent and max_tokens is None:
+            max_tokens = 8192
         if req.reasoning_mode == "max":
             temperature = 0.5 if temperature is None else min(temperature, 0.5)
             max_tokens = max_tokens or 4096
@@ -319,12 +341,31 @@ class ChatService:
         user: Optional[UserAccount] = None,
     ) -> ChatCompletionResponse:
         conv, _user_msg, history = self._prepare_conversation_and_history(db, req)
+        latest_user_text = next(
+            (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
+        )
+        existing_artifact = get_latest_conversation_artifact(db, conv.id)
+        artifact_intent = detect_artifact_intent(
+            latest_user_text,
+            has_existing_artifact=bool(existing_artifact),
+            existing_project_type=existing_artifact.project_type if existing_artifact else "website",
+        )
+
         prompt_chars = sum(len(m.get("content", "")) for m in history)
         target = await self.router.resolve_and_guard(
             req, db, estimated_prompt_chars=prompt_chars, user=user
         )
         self._validate_capabilities(target, req, history)
-        provider_req = self._build_provider_request(db, target, req, conv, history, stream=False)
+        provider_req = self._build_provider_request(
+            db,
+            target,
+            req,
+            conv,
+            history,
+            stream=False,
+            artifact_intent=artifact_intent,
+            existing_artifact=existing_artifact,
+        )
 
         started = time.monotonic()
         result = await target.adapter.create_completion(provider_req)
@@ -333,16 +374,36 @@ class ChatService:
         is_unlim = bool(user and (user.is_unlimited or user.is_owner))
         credits_charged = 0 if is_unlim else compute_effective_credits(target.model, req.reasoning_mode)
 
+        final_content = result.content
+        artifact_data: Optional[dict[str, Any]] = None
+        if artifact_intent:
+            final_content, artifact_data = parse_artifact_response(
+                result.content,
+                default_project_type=artifact_intent.project_type,
+                fallback_title=conv.title,
+            )
+
         assistant_msg = self._persist_assistant_message_and_usage(
             db,
             conv,
             target,
-            result.content,
+            final_content,
             result.usage,
             latency_ms,
             client_id,
             credits_charged=credits_charged,
         )
+        artifact_out: Optional[ArtifactOut] = None
+        if artifact_data:
+            saved_artifact = save_artifact(
+                db,
+                conversation_id=conv.id,
+                message_id=assistant_msg.id,
+                artifact_data=artifact_data,
+                parent_artifact=existing_artifact if (artifact_intent and artifact_intent.is_modification) else None,
+            )
+            artifact_out = ArtifactOut.model_validate(saved_artifact)
+
         return ChatCompletionResponse(
             conversation_id=conv.id,
             message_id=assistant_msg.id,
@@ -350,12 +411,13 @@ class ChatService:
             provider_name=target.model.provider_name,
             model_id=target.model.model_id,
             model_name=target.model.model_name,
-            content=result.content,
+            content=final_content,
             usage=result.usage,
             latency_ms=latency_ms,
             credits_charged=credits_charged,
             auto_selected=target.auto_selected,
             auto_reason=target.auto_reason,
+            artifact=artifact_out,
         )
 
     async def stream_events(
@@ -367,12 +429,30 @@ class ChatService:
     ) -> AsyncIterator[str]:
         try:
             conv, user_msg, history = self._prepare_conversation_and_history(db, req)
+            latest_user_text = next(
+                (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
+            )
+            existing_artifact = get_latest_conversation_artifact(db, conv.id)
+            artifact_intent = detect_artifact_intent(
+                latest_user_text,
+                has_existing_artifact=bool(existing_artifact),
+                existing_project_type=existing_artifact.project_type if existing_artifact else "website",
+            )
             prompt_chars = sum(len(m.get("content", "")) for m in history)
             target = await self.router.resolve_and_guard(
                 req, db, estimated_prompt_chars=prompt_chars, user=user
             )
             self._validate_capabilities(target, req, history)
-            provider_req = self._build_provider_request(db, target, req, conv, history, stream=True)
+            provider_req = self._build_provider_request(
+                db,
+                target,
+                req,
+                conv,
+                history,
+                stream=True,
+                artifact_intent=artifact_intent,
+                existing_artifact=existing_artifact,
+            )
         except AppError as exc:
             yield _sse_event("error", exc.to_dict()["error"])
             return
@@ -395,15 +475,56 @@ class ChatService:
             },
         )
 
+        if artifact_intent:
+            type_noun = (
+                "game"
+                if artifact_intent.project_type == "game"
+                else "application"
+                if artifact_intent.project_type == "application"
+                else "website"
+            )
+            yield _sse_event(
+                "artifact_start",
+                {
+                    "project_type": artifact_intent.project_type,
+                    "stage": f"Designing your {type_noun}...",
+                },
+            )
+
         started = time.monotonic()
         accumulated: list[str] = []
         final_usage = UsageMetadata()
+        stage_generating_sent = False
+        stage_packaging_sent = False
 
         try:
             async for chunk in target.adapter.stream_completion(provider_req):
                 if chunk.delta_text:
                     accumulated.append(chunk.delta_text)
-                    yield _sse_event("delta", {"text": chunk.delta_text})
+                    if artifact_intent:
+                        joined_so_far = "".join(accumulated)
+                        lower_so_far = joined_so_far.lower()
+                        if not stage_generating_sent and (
+                            "<atomic_artifact>" in lower_so_far
+                            or "<!doctype" in lower_so_far
+                            or "```html" in lower_so_far
+                        ):
+                            stage_generating_sent = True
+                            yield _sse_event(
+                                "artifact_stage",
+                                {"stage": "Generating interactive HTML, CSS & JavaScript..."},
+                            )
+                        if not stage_packaging_sent and (
+                            "</atomic_artifact>" in lower_so_far
+                            or "</html>" in lower_so_far
+                        ):
+                            stage_packaging_sent = True
+                            yield _sse_event(
+                                "artifact_stage",
+                                {"stage": "Validating & packaging live preview..."},
+                            )
+                    else:
+                        yield _sse_event("delta", {"text": chunk.delta_text})
                 if chunk.usage:
                     final_usage = chunk.usage
                 if chunk.done:
@@ -411,16 +532,49 @@ class ChatService:
 
             latency_ms = int((time.monotonic() - started) * 1000)
             full_text = "".join(accumulated)
-            assistant_msg = self._persist_assistant_message_and_usage(
-                db,
-                conv,
-                target,
-                full_text,
-                final_usage,
-                latency_ms,
-                client_id,
-                credits_charged=credits_charged,
-            )
+            artifact_out_dict: Optional[dict[str, Any]] = None
+
+            if artifact_intent:
+                clean_content, artifact_data = parse_artifact_response(
+                    full_text,
+                    default_project_type=artifact_intent.project_type,
+                    fallback_title=conv.title,
+                )
+                assistant_msg = self._persist_assistant_message_and_usage(
+                    db,
+                    conv,
+                    target,
+                    clean_content,
+                    final_usage,
+                    latency_ms,
+                    client_id,
+                    credits_charged=credits_charged,
+                )
+                if artifact_data:
+                    saved_artifact = save_artifact(
+                        db,
+                        conversation_id=conv.id,
+                        message_id=assistant_msg.id,
+                        artifact_data=artifact_data,
+                        parent_artifact=existing_artifact if artifact_intent.is_modification else None,
+                    )
+                    artifact_out_dict = ArtifactOut.model_validate(saved_artifact).model_dump(mode="json")
+                    yield _sse_event("artifact_ready", artifact_out_dict)
+                else:
+                    # Fallback to normal text if model produced no HTML/artifact
+                    yield _sse_event("delta", {"text": clean_content})
+            else:
+                assistant_msg = self._persist_assistant_message_and_usage(
+                    db,
+                    conv,
+                    target,
+                    full_text,
+                    final_usage,
+                    latency_ms,
+                    client_id,
+                    credits_charged=credits_charged,
+                )
+
             yield _sse_event(
                 "done",
                 {
@@ -433,6 +587,7 @@ class ChatService:
                     "usage": final_usage.model_dump(),
                     "credits_charged": credits_charged,
                     "latency_ms": latency_ms,
+                    "artifact": artifact_out_dict,
                 },
             )
         except AppError as exc:

@@ -303,6 +303,8 @@ export function ChatWorkspace() {
             isStreaming={streamState.isStreaming}
             pendingUserContent={streamState.pendingUserContent}
             pendingAssistantContent={streamState.pendingAssistantContent}
+            pendingArtifact={streamState.pendingArtifact}
+            completedArtifact={streamState.completedArtifact}
             activeModelName={streamState.activeModelName}
             activeProviderName={streamState.activeProviderName}
             autoReason={streamState.autoReason}
@@ -315,11 +317,11 @@ export function ChatWorkspace() {
         )}
 
         {userScrolledUp && (
-          <div className="sticky bottom-3 flex justify-center">
+          <div className="pointer-events-none sticky bottom-3 z-10 flex justify-center">
             <button
               type="button"
               onClick={scrollToBottom}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-md hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-md hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               <ArrowDown className="h-3.5 w-3.5" />
               Latest message

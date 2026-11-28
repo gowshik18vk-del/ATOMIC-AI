@@ -1,9 +1,13 @@
 import json
+import time
 from collections.abc import Generator
 
 import httpx
+import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
+from jwt.algorithms import RSAAlgorithm
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -12,6 +16,45 @@ from app.core.security import rate_limiter
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_app
+from app.services import auth_service
+
+_TEST_RSA_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+_TEST_PUBLIC_JWK = json.loads(RSAAlgorithm.to_jwk(_TEST_RSA_KEY.public_key()))
+_TEST_PUBLIC_JWK["kid"] = "test-firebase-kid"
+_TEST_PUBLIC_JWK["use"] = "sig"
+_TEST_PUBLIC_JWK["alg"] = "RS256"
+
+
+def make_firebase_id_token(
+    sub: str = "firebase-uid-123",
+    email: str = "user@example.com",
+    name: str = "Firebase User",
+    provider: str = "google.com",
+    project_id: str = "atomic-apex",
+) -> str:
+    """Seed the in-memory JWKS cache with our test RSA key and mint a valid Firebase ID token."""
+    auth_service._FIREBASE_JWKS_CACHE["keys"] = {"test-firebase-kid": _TEST_PUBLIC_JWK}
+    auth_service._FIREBASE_JWKS_CACHE["expires_at"] = time.time() + 3600.0
+    now = int(time.time())
+    payload = {
+        "iss": f"https://securetoken.google.com/{project_id}",
+        "aud": project_id,
+        "auth_time": now,
+        "user_id": sub,
+        "sub": sub,
+        "iat": now,
+        "exp": now + 3600,
+        "email": email,
+        "email_verified": True,
+        "name": name,
+        "firebase": {"sign_in_provider": provider},
+    }
+    return jwt.encode(
+        payload,
+        _TEST_RSA_KEY,
+        algorithm="RS256",
+        headers={"kid": "test-firebase-kid"},
+    )
 
 
 @pytest.fixture()

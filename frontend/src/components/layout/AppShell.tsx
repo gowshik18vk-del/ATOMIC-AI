@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
-import { useApplyReferral, usePreferences } from "../../hooks/useAppQueries";
+import { useApplyReferral, useFirebaseLogin, usePreferences } from "../../hooks/useAppQueries";
+import { consumeFirebaseRedirectIdToken } from "../../lib/firebase";
 import { useAppStore } from "../../store/useAppStore";
 import { AuthModal } from "../auth/AuthModal";
 import { SearchDialog } from "../search/SearchDialog";
@@ -9,6 +10,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { theme, setTheme, setSearchOpen } = useAppStore();
   const { data: prefs } = usePreferences();
   const applyReferral = useApplyReferral();
+  const firebaseLogin = useFirebaseLogin();
+
+  useEffect(() => {
+    consumeFirebaseRedirectIdToken()
+      .then((idToken) => {
+        if (idToken) {
+          firebaseLogin.mutate(idToken);
+        }
+      })
+      .catch(() => {
+        // ignore redirect errors outside explicit sign-in flow
+      });
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);

@@ -8,8 +8,7 @@ from app.db.session import get_db
 from app.schemas.auth import (
     AuthSessionResponse,
     AuthStatusOut,
-    DirectLoginRequest,
-    GoogleLoginRequest,
+    FirebaseLoginRequest,
     OwnerLoginRequest,
     ReferralApplyRequest,
 )
@@ -27,31 +26,15 @@ def get_me(
     return auth_service.to_auth_status(db, user, settings)
 
 
-@router.post("/login", response_model=AuthSessionResponse)
-def direct_login(
-    payload: DirectLoginRequest,
+@router.post("/firebase", response_model=AuthSessionResponse)
+async def firebase_login(
+    payload: FirebaseLoginRequest,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
     client_id: str = Depends(get_client_id),
 ) -> AuthSessionResponse:
-    token, user = auth_service.login_or_register_direct(
-        db, settings, email=payload.email, name=payload.name, guest_client_id=client_id
-    )
-    return AuthSessionResponse(
-        token=token,
-        user=auth_service.to_auth_status(db, user, settings),
-    )
-
-
-@router.post("/google", response_model=AuthSessionResponse)
-async def google_login(
-    payload: GoogleLoginRequest,
-    db: Session = Depends(get_db),
-    settings: Settings = Depends(get_app_settings),
-    client_id: str = Depends(get_client_id),
-) -> AuthSessionResponse:
-    token, user = await auth_service.login_with_google(
-        db, settings, payload.credential, client_id
+    token, user = await auth_service.login_with_firebase(
+        db, settings, payload.id_token, client_id
     )
     return AuthSessionResponse(
         token=token,

@@ -21,14 +21,14 @@ class Settings(BaseSettings):
     debug: bool = False
     host: str = "0.0.0.0"
     port: int = 8000
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://localhost:8001"
     database_url: str = "sqlite:///./atomic_ai.db"
 
     # Security & Rate Limiting
     owner_admin_token: str = ""
     owner_email: str = ""
     auth_secret: str = "atomic-ai-dev-session-secret-change-in-prod"
-    google_client_id: str = ""
+    firebase_project_id: str = "atomic-apex"
     rate_limit_rpm: int = Field(default=60, ge=1)
     max_request_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
 
