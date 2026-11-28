@@ -116,7 +116,7 @@ export interface ArtifactItem {
   message_id: string;
   title: string;
   description: string;
-  project_type: "website" | "game" | "application";
+  project_type: "website" | "game" | "application" | "image";
   runtime_type: string;
   entry_file: string;
   files: ArtifactFile[];

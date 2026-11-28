@@ -260,6 +260,8 @@ export function MessageList({
               <ArtifactLoadingCard
                 projectType={pendingArtifact.project_type}
                 stage={pendingArtifact.stage}
+                aspectRatio={pendingArtifact.aspect_ratio}
+                dimensions={pendingArtifact.dimensions}
               />
             )}
             {completedArtifact && <ArtifactPreviewCard artifact={completedArtifact} />}

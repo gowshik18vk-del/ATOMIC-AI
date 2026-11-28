@@ -9,6 +9,7 @@ from app.providers.gemini import GeminiAdapter
 from app.providers.groq import GroqAdapter
 from app.providers.nvidia import NVIDIAAdapter
 from app.providers.openrouter import OpenRouterAdapter
+from app.providers.replicate import ReplicateAdapter
 from app.schemas.models import FreeEligibilityStatus
 from tests.conftest import json_response, make_mock_client
 
@@ -186,3 +187,44 @@ async def test_nvidia_groq_cerebras_adapters_and_error_redaction(test_settings):
     assert c_models[0].eligibility_status == FreeEligibilityStatus.UNKNOWN
     val = await cerebras.validate_credentials()
     assert val.valid is True
+
+
+@pytest.mark.asyncio
+async def test_replicate_adapter_validation_strict_free_gate_and_image_generation(test_settings):
+    settings = test_settings.model_copy(update={"replicate_api_key": "r8_testSecretReplicateToken1234"})
+
+    def replicate_handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer r8_testSecretReplicateToken1234"
+        if request.url.path == "/v1/account":
+            return json_response(200, {"type": "user", "username": "gowshik-test"})
+        if request.url.path.endswith("/predictions"):
+            body = json.loads(request.content.decode("utf-8"))
+            assert body["input"]["aspect_ratio"] == "16:9"
+            return json_response(
+                201,
+                {
+                    "id": "pred-123",
+                    "status": "succeeded",
+                    "output": ["https://replicate.delivery/pbxt/test-image.webp"],
+                },
+            )
+        return json_response(404, {})
+
+    adapter = ReplicateAdapter(settings, client=make_mock_client(replicate_handler))
+    val = await adapter.validate_credentials()
+    assert val.valid is True
+    assert val.status == "connected"
+
+    models = await adapter.list_models()
+    assert len(models) > 0
+    assert all(m.eligibility_status == FreeEligibilityStatus.UNKNOWN for m in models)
+    assert all(m.free_tier_eligible is False for m in models)
+
+    img = await adapter.generate_image(
+        prompt="Create an image of a futuristic lab in 16:9",
+        aspect_ratio="16:9",
+        dimensions="1344 × 768",
+    )
+    assert img.image_src == "https://replicate.delivery/pbxt/test-image.webp"
+    assert img.aspect_ratio == "16:9"
+    assert img.dimensions == "1344 × 768"

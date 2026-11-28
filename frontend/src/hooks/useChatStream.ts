@@ -5,8 +5,10 @@ import { streamChatCompletion } from "../lib/api-client";
 import type { ArtifactItem, AttachmentItem, NormalizedApiError, TokenUsage } from "../types/api";
 
 export interface PendingArtifactState {
-  project_type: "website" | "game" | "application";
+  project_type: "website" | "game" | "application" | "image";
   stage: string;
+  aspect_ratio?: string;
+  dimensions?: string;
 }
 
 export interface ActiveStreamState {
@@ -126,7 +128,12 @@ export function useChatStream() {
             onArtifactStart: (ev) => {
               setStreamState((s) => ({
                 ...s,
-                pendingArtifact: { project_type: ev.project_type, stage: ev.stage },
+                pendingArtifact: {
+                  project_type: ev.project_type,
+                  stage: ev.stage,
+                  aspect_ratio: ev.aspect_ratio,
+                  dimensions: ev.dimensions,
+                },
               }));
             },
             onArtifactStage: (ev) => {

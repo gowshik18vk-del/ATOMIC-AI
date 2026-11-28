@@ -14,6 +14,7 @@ _SECRET_PATTERNS = [
     re.compile(r"(nvapi-[A-Za-z0-9._\-]{8,})", re.IGNORECASE),
     re.compile(r"(gsk_[A-Za-z0-9]{8,})", re.IGNORECASE),
     re.compile(r"(csk-[A-Za-z0-9]{8,})", re.IGNORECASE),
+    re.compile(r"(r8_[A-Za-z0-9]{8,})", re.IGNORECASE),
     re.compile(r"(AIza[0-9A-Za-z\-_]{12,})"),
 ]
 

@@ -85,4 +85,46 @@ describe("ArtifactPreviewCard & Loading State", () => {
       })
     ).not.toBeInTheDocument();
   });
+
+  it("renders sized image loading card and generated image preview card", () => {
+    const { rerender } = render(
+      <ArtifactLoadingCard
+        projectType="image"
+        stage="Generating 1344 × 768 image..."
+        aspectRatio="16:9"
+        dimensions="1344 × 768"
+      />
+    );
+    expect(screen.getByText("Generating your image...")).toBeInTheDocument();
+    expect(screen.getByText("1344 × 768")).toBeInTheDocument();
+
+    const imageArtifact: ArtifactItem = {
+      ...SAMPLE_ARTIFACT,
+      id: "art-img-1",
+      title: "Cyberpunk Skyline",
+      description: "1344 × 768 · black-forest-labs/flux-schnell",
+      project_type: "image",
+      runtime_type: "image",
+      entry_file: "image.json",
+      files: [
+        {
+          path: "image.json",
+          language: "json",
+          content: JSON.stringify({
+            src: "https://replicate.delivery/pbxt/example.webp",
+            aspect_ratio: "16:9",
+            dimensions: "1344 × 768",
+            model: "black-forest-labs/flux-schnell",
+            prompt: "Cyberpunk skyline at night",
+          }),
+        },
+      ],
+    };
+
+    rerender(<ArtifactPreviewCard artifact={imageArtifact} />);
+    const img = screen.getByAltText("Cyberpunk skyline at night");
+    expect(img).toHaveAttribute("src", "https://replicate.delivery/pbxt/example.webp");
+    expect(screen.getByText("1344 × 768 (16:9)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /download image/i })).toBeInTheDocument();
+  });
 });

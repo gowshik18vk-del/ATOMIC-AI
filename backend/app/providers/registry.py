@@ -21,6 +21,7 @@ from app.providers.gemini import GeminiAdapter
 from app.providers.groq import GroqAdapter
 from app.providers.nvidia import NVIDIAAdapter
 from app.providers.openrouter import OpenRouterAdapter
+from app.providers.replicate import ReplicateAdapter
 from app.schemas.models import (
     AvailabilityStatus,
     ModelsCatalogueResponse,
@@ -65,6 +66,7 @@ class ModelRegistry:
                 "nvidia": NVIDIAAdapter(settings),
                 "groq": GroqAdapter(settings),
                 "cerebras": CerebrasAdapter(settings),
+                "replicate": ReplicateAdapter(settings),
             }
         self._states: dict[str, ProviderHealthState] = {
             pid: ProviderHealthState(

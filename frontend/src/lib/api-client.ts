@@ -194,8 +194,10 @@ export interface StreamDoneEvent {
 }
 
 export interface StreamArtifactStartEvent {
-  project_type: "website" | "game" | "application";
+  project_type: "website" | "game" | "application" | "image";
   stage: string;
+  aspect_ratio?: string;
+  dimensions?: string;
 }
 
 export interface StreamArtifactStageEvent {

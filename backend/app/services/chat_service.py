@@ -13,13 +13,16 @@ from app.db.models import Artifact, Conversation, Message, Project, ProjectFile,
 from app.providers.base import ProviderCompletionRequest
 from app.providers.eligibility import compute_effective_credits
 from app.providers.registry import ModelRegistry
+from app.providers.replicate import ReplicateAdapter
 from app.providers.router import ProviderRouter, RoutedTarget
 from app.schemas.artifacts import ArtifactOut
 from app.schemas.chat import ChatCompletionRequest, ChatCompletionResponse, UsageMetadata
 from app.services.artifact_service import (
     ArtifactIntent,
+    ImageIntent,
     build_artifact_system_instruction,
     detect_artifact_intent,
+    detect_image_intent,
     get_latest_conversation_artifact,
     parse_artifact_response,
     save_artifact,
@@ -333,6 +336,105 @@ class ChatService:
         self.registry.record_latency(target.model.provider_id, latency_ms)
         return assistant_msg
 
+    async def _run_image_generation_turn(
+        self,
+        db: Session,
+        conv: Conversation,
+        image_intent: ImageIntent,
+        client_id: str,
+        user: Optional[UserAccount],
+    ) -> tuple[Message, ArtifactOut, str, str, int, int]:
+        if user is not None and user.auth_provider == "guest":
+            raise AppError(
+                code="sign_in_required",
+                message="Guests can use Atomic AI text chat for free. Sign in with Google or Email to generate images.",
+                status_code=status.HTTP_403_FORBIDDEN,
+                retryable=False,
+            )
+
+        self.router.quota_guard.check_allowance(db, user=user)
+        replicate = self.registry.get_adapter("replicate")
+        if not isinstance(replicate, ReplicateAdapter) or not replicate.is_configured():
+            raise AppError(
+                code="image_provider_unconfigured",
+                message="Image generation is not configured on the server yet (missing REPLICATE_API_KEY).",
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                provider_id="replicate",
+                retryable=False,
+            )
+
+        is_unlim = bool(user and (user.is_unlimited or user.is_owner))
+        credits_charged = 0 if is_unlim else 120
+        if user is not None:
+            self.router.quota_guard.check_user_credits(db, user, credits_charged)
+
+        started = time.monotonic()
+        img_res = await replicate.generate_image(
+            prompt=image_intent.prompt,
+            aspect_ratio=image_intent.aspect_ratio,
+            dimensions=image_intent.dimensions,
+        )
+        latency_ms = int((time.monotonic() - started) * 1000)
+
+        content_text = f"Generated {img_res.dimensions} ({img_res.aspect_ratio}) image."
+        assistant_msg = Message(
+            conversation_id=conv.id,
+            role="assistant",
+            content=content_text,
+            model_id=img_res.model_id,
+            provider_id=replicate.provider_id,
+            token_usage=UsageMetadata().model_dump(),
+        )
+        conv.updated_at = datetime.now(timezone.utc)
+        db.add(assistant_msg)
+        db.add(
+            UsageLedger(
+                client_id=client_id,
+                provider_id=replicate.provider_id,
+                model_id=img_res.model_id,
+                prompt_tokens=0,
+                completion_tokens=0,
+                total_tokens=0,
+                credits_charged=credits_charged,
+                latency_ms=latency_ms,
+            )
+        )
+        db.commit()
+        db.refresh(assistant_msg)
+
+        title_clean = _derive_title(image_intent.prompt)
+        artifact_data = {
+            "title": title_clean,
+            "description": f"{img_res.dimensions} · {img_res.model_id}",
+            "project_type": "image",
+            "runtime_type": "image",
+            "entry_file": "image.json",
+            "files": [
+                {
+                    "path": "image.json",
+                    "language": "json",
+                    "content": json.dumps(
+                        {
+                            "src": img_res.image_src,
+                            "aspect_ratio": img_res.aspect_ratio,
+                            "dimensions": img_res.dimensions,
+                            "model": img_res.model_id,
+                            "prompt": img_res.prompt,
+                        },
+                        ensure_ascii=False,
+                    ),
+                }
+            ],
+        }
+        saved_artifact = save_artifact(
+            db,
+            conversation_id=conv.id,
+            message_id=assistant_msg.id,
+            artifact_data=artifact_data,
+        )
+        artifact_out = ArtifactOut.model_validate(saved_artifact)
+        return assistant_msg, artifact_out, replicate.provider_name, img_res.model_id, credits_charged, latency_ms
+
     async def complete_once(
         self,
         db: Session,
@@ -344,6 +446,26 @@ class ChatService:
         latest_user_text = next(
             (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
         )
+        image_intent = detect_image_intent(latest_user_text)
+        if image_intent:
+            assistant_msg, artifact_out, provider_name, model_id, credits_charged, latency_ms = (
+                await self._run_image_generation_turn(db, conv, image_intent, client_id, user)
+            )
+            return ChatCompletionResponse(
+                conversation_id=conv.id,
+                message_id=assistant_msg.id,
+                provider_id="replicate",
+                provider_name=provider_name,
+                model_id=model_id,
+                model_name=model_id.split("/")[-1],
+                content=assistant_msg.content,
+                usage=UsageMetadata(),
+                latency_ms=latency_ms,
+                credits_charged=credits_charged,
+                auto_selected=False,
+                artifact=artifact_out,
+            )
+
         existing_artifact = get_latest_conversation_artifact(db, conv.id)
         artifact_intent = detect_artifact_intent(
             latest_user_text,
@@ -432,6 +554,70 @@ class ChatService:
             latest_user_text = next(
                 (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
             )
+            image_intent = detect_image_intent(latest_user_text)
+            if image_intent:
+                if user is not None and user.auth_provider == "guest":
+                    raise AppError(
+                        code="sign_in_required",
+                        message="Guests can use Atomic AI text chat for free. Sign in with Google or Email to generate images.",
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        retryable=False,
+                    )
+                replicate = self.registry.get_adapter("replicate")
+                if not isinstance(replicate, ReplicateAdapter) or not replicate.is_configured():
+                    raise AppError(
+                        code="image_provider_unconfigured",
+                        message="Image generation is not configured on the server yet (missing REPLICATE_API_KEY).",
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        provider_id="replicate",
+                        retryable=False,
+                    )
+                model_slug = (replicate.settings.replicate_image_model or "black-forest-labs/flux-schnell").strip()
+                yield _sse_event(
+                    "meta",
+                    {
+                        "conversation_id": conv.id,
+                        "conversation_title": conv.title,
+                        "user_message_id": user_msg.id if user_msg else None,
+                        "provider_id": "replicate",
+                        "provider_name": replicate.provider_name,
+                        "model_id": model_slug,
+                        "model_name": model_slug.split("/")[-1],
+                        "auto_selected": False,
+                    },
+                )
+                yield _sse_event(
+                    "artifact_start",
+                    {
+                        "project_type": "image",
+                        "stage": f"Generating {image_intent.dimensions} image...",
+                        "aspect_ratio": image_intent.aspect_ratio,
+                        "dimensions": image_intent.dimensions,
+                    },
+                )
+                assistant_msg, artifact_out, provider_name, model_id, credits_charged, latency_ms = (
+                    await self._run_image_generation_turn(db, conv, image_intent, client_id, user)
+                )
+                artifact_dict = artifact_out.model_dump(mode="json")
+                yield _sse_event("delta", {"text": assistant_msg.content})
+                yield _sse_event("artifact_ready", artifact_dict)
+                yield _sse_event(
+                    "done",
+                    {
+                        "conversation_id": conv.id,
+                        "message_id": assistant_msg.id,
+                        "provider_id": "replicate",
+                        "provider_name": provider_name,
+                        "model_id": model_id,
+                        "model_name": model_id.split("/")[-1],
+                        "usage": UsageMetadata().model_dump(),
+                        "credits_charged": credits_charged,
+                        "latency_ms": latency_ms,
+                        "artifact": artifact_dict,
+                    },
+                )
+                return
+
             existing_artifact = get_latest_conversation_artifact(db, conv.id)
             artifact_intent = detect_artifact_intent(
                 latest_user_text,

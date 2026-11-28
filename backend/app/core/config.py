@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     nvidia_api_key: str = ""
     groq_api_key: str = ""
     cerebras_api_key: str = ""
+    replicate_api_key: str = ""
 
     # Free-tier entitlement & policy flags
     gemini_billing_enabled: bool = False
@@ -70,6 +71,10 @@ class Settings(BaseSettings):
 
     cerebras_free_tier_verified: bool = False
     cerebras_verified_free_models: str = ""
+
+    replicate_free_tier_verified: bool = False
+    replicate_verified_free_models: str = ""
+    replicate_image_model: str = "black-forest-labs/flux-schnell"
 
     # Gateway timing, verification & cache
     verify_models_on_refresh: bool = True
@@ -111,6 +116,7 @@ class Settings(BaseSettings):
             "nvidia": self.nvidia_api_key,
             "groq": self.groq_api_key,
             "cerebras": self.cerebras_api_key,
+            "replicate": self.replicate_api_key,
         }
         return (mapping.get(provider_id) or "").strip()
 
@@ -121,6 +127,7 @@ class Settings(BaseSettings):
             self.nvidia_api_key,
             self.groq_api_key,
             self.cerebras_api_key,
+            self.replicate_api_key,
             self.owner_admin_token,
             self.auth_secret,
         ]

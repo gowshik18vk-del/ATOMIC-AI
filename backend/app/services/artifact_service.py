@@ -18,6 +18,82 @@ class ArtifactIntent:
     is_modification: bool = False
 
 
+@dataclass
+class ImageIntent:
+    prompt: str
+    aspect_ratio: str = "1:1"
+    dimensions: str = "1024 × 1024"
+
+
+_IMAGE_NOUNS = (
+    "image",
+    "picture",
+    "photo",
+    "photograph",
+    "illustration",
+    "artwork",
+    "logo",
+    "poster",
+    "wallpaper",
+    "portrait",
+    "sketch",
+    "icon",
+)
+
+_IMAGE_VERBS = (
+    "create",
+    "generate",
+    "make",
+    "draw",
+    "paint",
+    "render",
+    "design",
+)
+
+_ASPECT_DIMENSIONS = {
+    "1:1": "1024 × 1024",
+    "16:9": "1344 × 768",
+    "9:16": "768 × 1344",
+    "4:3": "1152 × 896",
+    "3:4": "896 × 1152",
+}
+
+
+def detect_image_intent(prompt: str) -> Optional[ImageIntent]:
+    """Detect explicit image-creation requests and resolve target aspect ratio and dimensions."""
+    raw = " ".join((prompt or "").strip().split())
+    text = raw.lower()
+    if not text:
+        return None
+    if any(text.startswith(prefix) for prefix in _NON_ARTIFACT_PREFIXES):
+        return None
+
+    has_verb = any(re.search(rf"\b{re.escape(v)}\b", text) for v in _IMAGE_VERBS)
+    has_noun = any(re.search(rf"\b{re.escape(n)}s?\b", text) for n in _IMAGE_NOUNS)
+    if not (has_verb and has_noun):
+        return None
+
+    # Do not steal explicit website/game builds unless the user specifically asks for an image/mockup
+    if any(kw in text for kw in _GAME_KEYWORDS) and "image" not in text and "poster" not in text:
+        return None
+
+    aspect_ratio = "1:1"
+    if "16:9" in text or "landscape" in text or "widescreen" in text or "wallpaper" in text:
+        aspect_ratio = "16:9"
+    elif "9:16" in text or "vertical" in text or "phone" in text or "story" in text:
+        aspect_ratio = "9:16"
+    elif "4:3" in text:
+        aspect_ratio = "4:3"
+    elif "3:4" in text or "portrait" in text:
+        aspect_ratio = "3:4"
+
+    return ImageIntent(
+        prompt=raw,
+        aspect_ratio=aspect_ratio,
+        dimensions=_ASPECT_DIMENSIONS[aspect_ratio],
+    )
+
+
 _NON_ARTIFACT_PREFIXES = (
     "what is ",
     "what are ",

@@ -111,7 +111,7 @@ def filter_verified_free_models(models: list[NormalizedModel]) -> list[Normalize
 
 def deduplicate_models(models: list[NormalizedModel]) -> list[NormalizedModel]:
     """Keep at most one working free instance per unique underlying model."""
-    provider_priority = {"gemini": 5, "groq": 4, "nvidia": 3, "cerebras": 2, "openrouter": 1}
+    provider_priority = {"gemini": 5, "groq": 4, "nvidia": 3, "cerebras": 2, "replicate": 2, "openrouter": 1}
     chosen: dict[str, NormalizedModel] = {}
 
     for m in models:
