@@ -39,6 +39,13 @@ class ReplicateImageResult:
     prompt: str
 
 
+@dataclass
+class ReplicateVideoResult:
+    video_src: str
+    model_id: str
+    prompt: str
+
+
 class ReplicateAdapter(ProviderAdapter):
     provider_id = "replicate"
     provider_name = "Replicate"
@@ -327,5 +334,43 @@ class ReplicateAdapter(ProviderAdapter):
             model_id=target_model,
             aspect_ratio=aspect_ratio,
             dimensions=dimensions,
+            prompt=prompt,
+        )
+
+    async def generate_video(
+        self,
+        prompt: str,
+        model_id: Optional[str] = None,
+    ) -> ReplicateVideoResult:
+        target_model = (
+            model_id
+            or getattr(self.settings, "replicate_video_model", None)
+            or "minimax/video-01"
+        ).strip()
+        prediction = await self._run_prediction(
+            target_model,
+            {
+                "prompt": prompt,
+            },
+        )
+        output = prediction.get("output")
+        video_url = ""
+        if isinstance(output, list) and output:
+            video_url = str(output[0])
+        elif isinstance(output, str):
+            video_url = output
+
+        if not video_url:
+            raise AppError(
+                code="video_generation_empty",
+                message="Replicate returned no video output.",
+                status_code=502,
+                provider_id=self.provider_id,
+                retryable=True,
+            )
+
+        return ReplicateVideoResult(
+            video_src=video_url,
+            model_id=target_model,
             prompt=prompt,
         )

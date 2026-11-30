@@ -16,7 +16,7 @@ class ArtifactOut(BaseModel):
     message_id: str
     title: str
     description: str = ""
-    project_type: Literal["website", "game", "application", "image"] = "website"
+    project_type: Literal["website", "game", "application", "image", "video"] = "website"
     runtime_type: str = "html"
     entry_file: str = "index.html"
     files: list[ArtifactFile] = Field(default_factory=list)

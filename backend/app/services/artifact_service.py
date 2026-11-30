@@ -25,6 +25,11 @@ class ImageIntent:
     dimensions: str = "1024 × 1024"
 
 
+@dataclass
+class VideoIntent:
+    prompt: str
+
+
 _IMAGE_NOUNS = (
     "image",
     "picture",
@@ -50,6 +55,28 @@ _IMAGE_VERBS = (
     "design",
 )
 
+_VIDEO_NOUNS = (
+    "video",
+    "clip",
+    "animation",
+    "motion",
+    "cinematic",
+    "movie",
+    "reel",
+    "footage",
+    "short",
+)
+
+_VIDEO_VERBS = (
+    "create",
+    "generate",
+    "make",
+    "produce",
+    "animate",
+    "render",
+    "record",
+)
+
 _ASPECT_DIMENSIONS = {
     "1:1": "1024 × 1024",
     "16:9": "1344 × 768",
@@ -65,17 +92,30 @@ def detect_image_intent(prompt: str) -> Optional[ImageIntent]:
     text = raw.lower()
     if not text:
         return None
-    if any(text.startswith(prefix) for prefix in _NON_ARTIFACT_PREFIXES):
-        return None
 
-    has_verb = any(re.search(rf"\b{re.escape(v)}\b", text) for v in _IMAGE_VERBS)
-    has_noun = any(re.search(rf"\b{re.escape(n)}s?\b", text) for n in _IMAGE_NOUNS)
-    if not (has_verb and has_noun):
-        return None
+    clean_prompt = raw
+    is_explicit_tag = False
+    if text.startswith("[image]"):
+        clean_prompt = raw[7:].strip()
+        text = clean_prompt.lower()
+        is_explicit_tag = True
+    elif text.startswith("image:"):
+        clean_prompt = raw[6:].strip()
+        text = clean_prompt.lower()
+        is_explicit_tag = True
 
-    # Do not steal explicit website/game builds unless the user specifically asks for an image/mockup
-    if any(kw in text for kw in _GAME_KEYWORDS) and "image" not in text and "poster" not in text:
-        return None
+    if not is_explicit_tag:
+        if any(text.startswith(prefix) for prefix in _NON_ARTIFACT_PREFIXES):
+            return None
+
+        has_verb = any(re.search(rf"\b{re.escape(v)}\b", text) for v in _IMAGE_VERBS)
+        has_noun = any(re.search(rf"\b{re.escape(n)}s?\b", text) for n in _IMAGE_NOUNS)
+        if not (has_verb and has_noun):
+            return None
+
+        # Do not steal explicit website/game builds unless the user specifically asks for an image/mockup
+        if any(kw in text for kw in _GAME_KEYWORDS) and "image" not in text and "poster" not in text:
+            return None
 
     aspect_ratio = "1:1"
     if "16:9" in text or "landscape" in text or "widescreen" in text or "wallpaper" in text:
@@ -88,10 +128,38 @@ def detect_image_intent(prompt: str) -> Optional[ImageIntent]:
         aspect_ratio = "3:4"
 
     return ImageIntent(
-        prompt=raw,
+        prompt=clean_prompt or raw,
         aspect_ratio=aspect_ratio,
         dimensions=_ASPECT_DIMENSIONS[aspect_ratio],
     )
+
+
+def detect_video_intent(prompt: str) -> Optional[VideoIntent]:
+    """Detect explicit video-creation requests."""
+    raw = " ".join((prompt or "").strip().split())
+    text = raw.lower()
+    if not text:
+        return None
+
+    if text.startswith("[video]"):
+        clean_prompt = raw[7:].strip()
+        return VideoIntent(prompt=clean_prompt or raw)
+    if text.startswith("video:"):
+        clean_prompt = raw[6:].strip()
+        return VideoIntent(prompt=clean_prompt or raw)
+
+    if any(text.startswith(prefix) for prefix in _NON_ARTIFACT_PREFIXES):
+        return None
+
+    has_verb = any(re.search(rf"\b{re.escape(v)}\b", text) for v in _VIDEO_VERBS)
+    has_noun = any(re.search(rf"\b{re.escape(n)}s?\b", text) for n in _VIDEO_NOUNS)
+    if not (has_verb and has_noun):
+        return None
+
+    if any(kw in text for kw in _GAME_KEYWORDS) and "video" not in text and "animation" not in text:
+        return None
+
+    return VideoIntent(prompt=raw)
 
 
 _NON_ARTIFACT_PREFIXES = (

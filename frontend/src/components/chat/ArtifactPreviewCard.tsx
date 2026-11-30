@@ -10,6 +10,7 @@ import {
   Maximize2,
   RotateCw,
   Sparkles,
+  Video,
 } from "lucide-react";
 import { buildSandboxedSrcDoc, getSandboxPermissions } from "../../lib/artifact-sandbox";
 import type { ArtifactItem } from "../../types/api";
@@ -21,6 +22,12 @@ export interface ParsedImageArtifact {
   src: string;
   aspect_ratio: string;
   dimensions: string;
+  model?: string;
+  prompt?: string;
+}
+
+export interface ParsedVideoArtifact {
+  src: string;
   model?: string;
   prompt?: string;
 }
@@ -45,6 +52,24 @@ export function parseImageArtifact(artifact: ArtifactItem): ParsedImageArtifact 
   }
 }
 
+export function parseVideoArtifact(artifact: ArtifactItem): ParsedVideoArtifact | null {
+  if (artifact.project_type !== "video") return null;
+  const entry =
+    artifact.files.find((f) => f.path === artifact.entry_file) ?? artifact.files[0];
+  if (!entry?.content) return null;
+  try {
+    const parsed = JSON.parse(entry.content) as Partial<ParsedVideoArtifact>;
+    if (!parsed.src) return null;
+    return {
+      src: parsed.src,
+      model: parsed.model,
+      prompt: parsed.prompt,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function getAspectClass(aspectRatio?: string): string {
   switch (aspectRatio) {
     case "16:9":
@@ -61,7 +86,7 @@ function getAspectClass(aspectRatio?: string): string {
 }
 
 interface ArtifactLoadingCardProps {
-  projectType: "website" | "game" | "application" | "image";
+  projectType: "website" | "game" | "application" | "image" | "video";
   stage: string;
   aspectRatio?: string;
   dimensions?: string;
@@ -74,13 +99,15 @@ export function ArtifactLoadingCard({
   dimensions,
 }: ArtifactLoadingCardProps) {
   const headline =
-    projectType === "image"
-      ? "Generating your image..."
-      : projectType === "game"
-        ? "Creating your game..."
-        : projectType === "application"
-          ? "Building your application..."
-          : "Building your website...";
+    projectType === "video"
+      ? "Generating your video..."
+      : projectType === "image"
+        ? "Generating your image..."
+        : projectType === "game"
+          ? "Creating your game..."
+          : projectType === "application"
+            ? "Building your application..."
+            : "Building your website...";
 
   return (
     <div
@@ -101,7 +128,23 @@ export function ArtifactLoadingCard({
         <Badge variant="accent">ATOMIC AI</Badge>
       </div>
 
-      {projectType === "image" ? (
+      {projectType === "video" ? (
+        <div className="p-4">
+          <div className="atomic-shimmer-bar relative mx-auto flex aspect-video w-full max-w-xl flex-col items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)]">
+            <div className="relative flex h-14 w-14 items-center justify-center">
+              <span className="absolute inset-0 rounded-full border-2 border-[var(--accent)]/25 border-t-[var(--accent)] animate-spin" />
+              <span
+                className="absolute inset-2 rounded-full border-2 border-[var(--accent)]/20 border-b-[var(--accent)] animate-spin"
+                style={{ animationDirection: "reverse", animationDuration: "1.4s" }}
+              />
+              <Video className="h-5 w-5 text-[var(--accent)]" />
+            </div>
+            <div className="mt-3 text-xs font-medium text-[var(--text-secondary)]">
+              Simulating & rendering video with Minimax...
+            </div>
+          </div>
+        </div>
+      ) : projectType === "image" ? (
         <div className="p-4">
           <div
             className={`atomic-shimmer-bar relative mx-auto flex w-full flex-col items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] ${getAspectClass(aspectRatio)}`}
@@ -157,29 +200,43 @@ export function ArtifactPreviewCard({ artifact }: ArtifactPreviewCardProps) {
   const [reloadKey, setReloadKey] = useState(0);
 
   const imageMeta = useMemo(() => parseImageArtifact(artifact), [artifact]);
+  const videoMeta = useMemo(() => parseVideoArtifact(artifact), [artifact]);
+  const isMedia = Boolean(imageMeta || videoMeta);
   const srcDoc = useMemo(
-    () => (imageMeta ? "" : buildSandboxedSrcDoc(artifact)),
-    [artifact, imageMeta]
+    () => (isMedia ? "" : buildSandboxedSrcDoc(artifact)),
+    [artifact, isMedia]
   );
   const sandboxPerms = useMemo(
-    () => (imageMeta ? "" : getSandboxPermissions(srcDoc)),
-    [srcDoc, imageMeta]
+    () => (isMedia ? "" : getSandboxPermissions(srcDoc)),
+    [srcDoc, isMedia]
   );
 
   const TypeIcon =
-    artifact.project_type === "image"
-      ? ImageIcon
-      : artifact.project_type === "game"
-        ? Gamepad2
-        : artifact.project_type === "application"
-          ? AppWindow
-          : Globe;
+    artifact.project_type === "video"
+      ? Video
+      : artifact.project_type === "image"
+        ? ImageIcon
+        : artifact.project_type === "game"
+          ? Gamepad2
+          : artifact.project_type === "application"
+            ? AppWindow
+            : Globe;
 
   const handleDownloadImage = () => {
     if (!imageMeta) return;
     const a = document.createElement("a");
     a.href = imageMeta.src;
     a.download = `${artifact.title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "atomic-image"}.webp`;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.click();
+  };
+
+  const handleDownloadVideo = () => {
+    if (!videoMeta) return;
+    const a = document.createElement("a");
+    a.href = videoMeta.src;
+    a.download = `${artifact.title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "atomic-video"}.mp4`;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
     a.click();
@@ -210,6 +267,9 @@ export function ArtifactPreviewCard({ artifact }: ArtifactPreviewCardProps) {
                 {imageMeta && (
                   <Badge variant="accent">{imageMeta.dimensions}</Badge>
                 )}
+                {videoMeta && (
+                  <Badge variant="accent">Video</Badge>
+                )}
                 {artifact.revision > 1 && (
                   <Badge variant="accent">v{artifact.revision}</Badge>
                 )}
@@ -223,7 +283,17 @@ export function ArtifactPreviewCard({ artifact }: ArtifactPreviewCardProps) {
           </button>
 
           <div className="flex items-center gap-1.5">
-            {imageMeta ? (
+            {videoMeta ? (
+              <button
+                type="button"
+                onClick={handleDownloadVideo}
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                aria-label="Download video"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Download</span>
+              </button>
+            ) : imageMeta ? (
               <button
                 type="button"
                 onClick={handleDownloadImage}
@@ -290,7 +360,24 @@ export function ArtifactPreviewCard({ artifact }: ArtifactPreviewCardProps) {
         </div>
 
         {/* Interactive Body */}
-        {imageMeta ? (
+        {videoMeta ? (
+          <div className="bg-[var(--bg-primary)] p-4">
+            <div className="mx-auto max-w-2xl overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-black shadow-md">
+              <video
+                src={videoMeta.src}
+                controls
+                autoPlay
+                loop
+                playsInline
+                className="w-full h-auto max-h-[500px] object-contain"
+              />
+            </div>
+            <div className="mt-2.5 flex items-center justify-between text-xs text-[var(--text-muted)]">
+              <span>{videoMeta.prompt || artifact.title}</span>
+              {videoMeta.model && <span className="font-mono">{videoMeta.model}</span>}
+            </div>
+          </div>
+        ) : imageMeta ? (
           <div className="bg-[var(--bg-primary)] p-4">
             <div
               className={`mx-auto overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] ${getAspectClass(imageMeta.aspect_ratio)}`}

@@ -20,9 +20,11 @@ from app.schemas.chat import ChatCompletionRequest, ChatCompletionResponse, Usag
 from app.services.artifact_service import (
     ArtifactIntent,
     ImageIntent,
+    VideoIntent,
     build_artifact_system_instruction,
     detect_artifact_intent,
     detect_image_intent,
+    detect_video_intent,
     get_latest_conversation_artifact,
     parse_artifact_response,
     save_artifact,
@@ -435,6 +437,99 @@ class ChatService:
         artifact_out = ArtifactOut.model_validate(saved_artifact)
         return assistant_msg, artifact_out, replicate.provider_name, img_res.model_id, credits_charged, latency_ms
 
+    async def _run_video_generation_turn(
+        self,
+        db: Session,
+        conv: Conversation,
+        video_intent: VideoIntent,
+        client_id: str,
+        user: Optional[UserAccount],
+    ) -> tuple[Message, ArtifactOut, str, str, int, int]:
+        if user is not None and user.auth_provider == "guest":
+            raise AppError(
+                code="sign_in_required",
+                message="Guests can use Atomic AI text chat for free. Sign in with Google or Email to generate videos.",
+                status_code=status.HTTP_403_FORBIDDEN,
+                retryable=False,
+            )
+
+        self.router.quota_guard.check_allowance(db, user=user)
+        replicate = self.registry.get_adapter("replicate")
+        if not isinstance(replicate, ReplicateAdapter) or not replicate.is_configured():
+            raise AppError(
+                code="video_provider_unconfigured",
+                message="Video generation is not configured on the server yet (missing REPLICATE_API_KEY).",
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                provider_id="replicate",
+                retryable=False,
+            )
+
+        is_unlim = bool(user and (user.is_unlimited or user.is_owner))
+        credits_charged = 0 if is_unlim else 250
+        if user is not None:
+            self.router.quota_guard.check_user_credits(db, user, credits_charged)
+
+        started = time.monotonic()
+        vid_res = await replicate.generate_video(prompt=video_intent.prompt)
+        latency_ms = int((time.monotonic() - started) * 1000)
+
+        content_text = f"Generated video with {vid_res.model_id}."
+        assistant_msg = Message(
+            conversation_id=conv.id,
+            role="assistant",
+            content=content_text,
+            model_id=vid_res.model_id,
+            provider_id=replicate.provider_id,
+            token_usage=UsageMetadata().model_dump(),
+        )
+        conv.updated_at = datetime.now(timezone.utc)
+        db.add(assistant_msg)
+        db.add(
+            UsageLedger(
+                client_id=client_id,
+                provider_id=replicate.provider_id,
+                model_id=vid_res.model_id,
+                prompt_tokens=0,
+                completion_tokens=0,
+                total_tokens=0,
+                credits_charged=credits_charged,
+                latency_ms=latency_ms,
+            )
+        )
+        db.commit()
+        db.refresh(assistant_msg)
+
+        title_clean = _derive_title(video_intent.prompt)
+        artifact_data = {
+            "title": title_clean,
+            "description": f"Video · {vid_res.model_id}",
+            "project_type": "video",
+            "runtime_type": "video",
+            "entry_file": "video.json",
+            "files": [
+                {
+                    "path": "video.json",
+                    "language": "json",
+                    "content": json.dumps(
+                        {
+                            "src": vid_res.video_src,
+                            "model": vid_res.model_id,
+                            "prompt": vid_res.prompt,
+                        },
+                        ensure_ascii=False,
+                    ),
+                }
+            ],
+        }
+        saved_artifact = save_artifact(
+            db,
+            conversation_id=conv.id,
+            message_id=assistant_msg.id,
+            artifact_data=artifact_data,
+        )
+        artifact_out = ArtifactOut.model_validate(saved_artifact)
+        return assistant_msg, artifact_out, replicate.provider_name, vid_res.model_id, credits_charged, latency_ms
+
     async def complete_once(
         self,
         db: Session,
@@ -446,6 +541,26 @@ class ChatService:
         latest_user_text = next(
             (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
         )
+        video_intent = detect_video_intent(latest_user_text)
+        if video_intent:
+            assistant_msg, artifact_out, provider_name, model_id, credits_charged, latency_ms = (
+                await self._run_video_generation_turn(db, conv, video_intent, client_id, user)
+            )
+            return ChatCompletionResponse(
+                conversation_id=conv.id,
+                message_id=assistant_msg.id,
+                provider_id="replicate",
+                provider_name=provider_name,
+                model_id=model_id,
+                model_name=model_id.split("/")[-1],
+                content=assistant_msg.content,
+                usage=UsageMetadata(),
+                latency_ms=latency_ms,
+                credits_charged=credits_charged,
+                auto_selected=False,
+                artifact=artifact_out,
+            )
+
         image_intent = detect_image_intent(latest_user_text)
         if image_intent:
             assistant_msg, artifact_out, provider_name, model_id, credits_charged, latency_ms = (
@@ -554,6 +669,71 @@ class ChatService:
             latest_user_text = next(
                 (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
             )
+            video_intent = detect_video_intent(latest_user_text)
+            if video_intent:
+                if user is not None and user.auth_provider == "guest":
+                    raise AppError(
+                        code="sign_in_required",
+                        message="Guests can use Atomic AI text chat for free. Sign in with Google or Email to generate videos.",
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        retryable=False,
+                    )
+                replicate = self.registry.get_adapter("replicate")
+                if not isinstance(replicate, ReplicateAdapter) or not replicate.is_configured():
+                    raise AppError(
+                        code="video_provider_unconfigured",
+                        message="Video generation is not configured on the server yet (missing REPLICATE_API_KEY).",
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        provider_id="replicate",
+                        retryable=False,
+                    )
+                model_slug = (
+                    getattr(replicate.settings, "replicate_video_model", None)
+                    or "minimax/video-01"
+                ).strip()
+                yield _sse_event(
+                    "meta",
+                    {
+                        "conversation_id": conv.id,
+                        "conversation_title": conv.title,
+                        "user_message_id": user_msg.id if user_msg else None,
+                        "provider_id": "replicate",
+                        "provider_name": replicate.provider_name,
+                        "model_id": model_slug,
+                        "model_name": model_slug.split("/")[-1],
+                        "auto_selected": False,
+                    },
+                )
+                yield _sse_event(
+                    "artifact_start",
+                    {
+                        "project_type": "video",
+                        "stage": "Generating your video with Minimax...",
+                    },
+                )
+                assistant_msg, artifact_out, provider_name, model_id, credits_charged, latency_ms = (
+                    await self._run_video_generation_turn(db, conv, video_intent, client_id, user)
+                )
+                artifact_dict = artifact_out.model_dump(mode="json")
+                yield _sse_event("delta", {"text": assistant_msg.content})
+                yield _sse_event("artifact_ready", artifact_dict)
+                yield _sse_event(
+                    "done",
+                    {
+                        "conversation_id": conv.id,
+                        "message_id": assistant_msg.id,
+                        "provider_id": "replicate",
+                        "provider_name": provider_name,
+                        "model_id": model_id,
+                        "model_name": model_id.split("/")[-1],
+                        "usage": UsageMetadata().model_dump(),
+                        "credits_charged": credits_charged,
+                        "latency_ms": latency_ms,
+                        "artifact": artifact_dict,
+                    },
+                )
+                return
+
             image_intent = detect_image_intent(latest_user_text)
             if image_intent:
                 if user is not None and user.auth_provider == "guest":

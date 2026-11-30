@@ -3,6 +3,8 @@ import json
 import time
 from typing import AsyncIterator
 
+import pytest
+
 from app.providers.base import (
     NormalizedCompletionResult,
     NormalizedStreamChunk,
@@ -11,7 +13,12 @@ from app.providers.base import (
 )
 from app.schemas.chat import UsageMetadata
 from app.schemas.models import AvailabilityStatus, ModelCapabilities, NormalizedModel
-from app.services.artifact_service import detect_artifact_intent, parse_artifact_response
+from app.services.artifact_service import (
+    detect_artifact_intent,
+    detect_image_intent,
+    detect_video_intent,
+    parse_artifact_response,
+)
 
 
 class MockArtifactAdapter(ProviderAdapter):
@@ -225,3 +232,56 @@ def test_artifact_streaming_and_persistence(api_client):
     assert normal_res.status_code == 200
     assert "event: artifact_start" not in normal_res.text
     assert "event: artifact_ready" not in normal_res.text
+
+
+def test_video_and_image_intent_detection():
+    # Video intent tests
+    v1 = detect_video_intent("generate a video of an eagle flying across mountains")
+    assert v1 is not None
+    assert "eagle flying" in v1.prompt
+
+    v2 = detect_video_intent("[video] futuristic cyberpunk city at sunset")
+    assert v2 is not None
+    assert v2.prompt == "futuristic cyberpunk city at sunset"
+
+    v3 = detect_video_intent("create a short cinematic clip of ocean waves")
+    assert v3 is not None
+
+    # Informational non-video requests
+    assert detect_video_intent("explain what is video encoding") is None
+    assert detect_video_intent("how do video games work") is None
+
+    # Image intent tests
+    img1 = detect_image_intent("generate a picture of a golden retriever puppy")
+    assert img1 is not None
+    assert img1.aspect_ratio == "1:1"
+
+    img2 = detect_image_intent("[image] high resolution landscape wallpaper 16:9")
+    assert img2 is not None
+    assert img2.aspect_ratio == "16:9"
+
+
+@pytest.mark.asyncio
+async def test_replicate_video_generation(monkeypatch):
+    from app.core.config import Settings
+    from app.providers.replicate import ReplicateAdapter
+
+    settings = Settings(
+        replicate_api_key="test-key",
+        replicate_video_model="minimax/video-01",
+    )
+    adapter = ReplicateAdapter(settings)
+
+    async def mock_run_prediction(model_slug, model_input):
+        assert model_slug == "minimax/video-01"
+        assert model_input["prompt"] == "cyberpunk neon street"
+        return {
+            "status": "succeeded",
+            "output": ["https://replicate.delivery/pbxt/test-video.mp4"],
+        }
+
+    monkeypatch.setattr(adapter, "_run_prediction", mock_run_prediction)
+    result = await adapter.generate_video("cyberpunk neon street")
+    assert result.video_src == "https://replicate.delivery/pbxt/test-video.mp4"
+    assert result.model_id == "minimax/video-01"
+    assert result.prompt == "cyberpunk neon street"

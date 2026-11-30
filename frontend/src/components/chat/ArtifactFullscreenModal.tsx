@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { AppWindow, Code2, Eye, Gamepad2, Globe, Image as ImageIcon, RotateCw, X } from "lucide-react";
+import { AppWindow, Code2, Eye, Gamepad2, Globe, Image as ImageIcon, RotateCw, Video, X } from "lucide-react";
 import { buildSandboxedSrcDoc, getSandboxPermissions } from "../../lib/artifact-sandbox";
 import type { ArtifactItem } from "../../types/api";
 import { Badge } from "../ui/Badge";
 import { ArtifactCodeViewer } from "./ArtifactCodeViewer";
-import { parseImageArtifact } from "./ArtifactPreviewCard";
+import { parseImageArtifact, parseVideoArtifact } from "./ArtifactPreviewCard";
 
 interface ArtifactFullscreenModalProps {
   artifact: ArtifactItem;
@@ -31,23 +31,27 @@ export function ArtifactFullscreenModal({
   }, [onClose]);
 
   const imageMeta = useMemo(() => parseImageArtifact(artifact), [artifact]);
+  const videoMeta = useMemo(() => parseVideoArtifact(artifact), [artifact]);
+  const isMedia = Boolean(imageMeta || videoMeta);
   const srcDoc = useMemo(
-    () => (imageMeta ? "" : buildSandboxedSrcDoc(artifact)),
-    [artifact, imageMeta]
+    () => (isMedia ? "" : buildSandboxedSrcDoc(artifact)),
+    [artifact, isMedia]
   );
   const sandboxPerms = useMemo(
-    () => (imageMeta ? "" : getSandboxPermissions(srcDoc)),
-    [srcDoc, imageMeta]
+    () => (isMedia ? "" : getSandboxPermissions(srcDoc)),
+    [srcDoc, isMedia]
   );
 
   const TypeIcon =
-    artifact.project_type === "image"
-      ? ImageIcon
-      : artifact.project_type === "game"
-        ? Gamepad2
-        : artifact.project_type === "application"
-          ? AppWindow
-          : Globe;
+    artifact.project_type === "video"
+      ? Video
+      : artifact.project_type === "image"
+        ? ImageIcon
+        : artifact.project_type === "game"
+          ? Gamepad2
+          : artifact.project_type === "application"
+            ? AppWindow
+            : Globe;
 
   return (
     <div
@@ -80,7 +84,7 @@ export function ArtifactFullscreenModal({
         </div>
 
         <div className="flex items-center gap-2">
-          {!imageMeta && (
+          {!isMedia && (
             <>
               <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] p-0.5">
                 <button
@@ -140,7 +144,22 @@ export function ArtifactFullscreenModal({
 
       {/* Main Content */}
       <div className="min-h-0 flex-1 overflow-hidden">
-        {imageMeta ? (
+        {videoMeta ? (
+          <div className="flex h-full w-full flex-col items-center justify-center bg-black p-6">
+            <video
+              src={videoMeta.src}
+              controls
+              autoPlay
+              loop
+              playsInline
+              className="max-h-full max-w-full rounded-xl object-contain shadow-2xl"
+            />
+            <div className="mt-3 text-xs text-white/70">
+              {videoMeta.prompt || artifact.title}
+              {videoMeta.model ? ` · ${videoMeta.model}` : ""}
+            </div>
+          </div>
+        ) : imageMeta ? (
           <div className="flex h-full w-full flex-col items-center justify-center bg-[var(--bg-primary)] p-6">
             <img
               src={imageMeta.src}

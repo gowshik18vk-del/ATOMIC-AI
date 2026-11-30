@@ -5,6 +5,7 @@ import {
   Image as ImageIcon,
   Paperclip,
   Square,
+  Video,
   X,
   Zap,
 } from "lucide-react";
@@ -40,6 +41,7 @@ export function Composer({
 }: ComposerProps) {
   const [text, setText] = useState(initialText);
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [mediaMode, setMediaMode] = useState<"none" | "image" | "video">("none");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -76,9 +78,16 @@ export function Composer({
   const handleSubmit = () => {
     const trimmed = text.trim();
     if ((!trimmed && attachments.length === 0) || isStreaming) return;
-    onSend(trimmed || "Analyze the attached files.", attachments);
+    let finalPrompt = trimmed;
+    if (mediaMode === "image" && trimmed && !trimmed.toLowerCase().startsWith("[image]")) {
+      finalPrompt = `[image] ${trimmed}`;
+    } else if (mediaMode === "video" && trimmed && !trimmed.toLowerCase().startsWith("[video]")) {
+      finalPrompt = `[video] ${trimmed}`;
+    }
+    onSend(finalPrompt || "Analyze the attached files.", attachments);
     setText("");
     setAttachments([]);
+    setMediaMode("none");
     if (textareaRef.current) textareaRef.current.style.height = "auto";
   };
 
@@ -148,6 +157,28 @@ export function Composer({
           </div>
         )}
 
+        {/* Media mode banner */}
+        {mediaMode !== "none" && (
+          <div className="flex items-center gap-1.5 px-4 pt-2.5">
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--accent-text)]">
+              {mediaMode === "image" ? (
+                <ImageIcon className="h-3.5 w-3.5" />
+              ) : (
+                <Video className="h-3.5 w-3.5" />
+              )}
+              <span>{mediaMode === "image" ? "Image Mode" : "Video Mode"}</span>
+              <button
+                type="button"
+                onClick={() => setMediaMode("none")}
+                className="ml-1 text-[var(--accent-text)] hover:opacity-75 cursor-pointer"
+                aria-label="Cancel media mode"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Multiline Input */}
         <textarea
           ref={textareaRef}
@@ -155,7 +186,13 @@ export function Composer({
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Message ATOMIC AI..."
+          placeholder={
+            mediaMode === "image"
+              ? "Describe the image you want to generate..."
+              : mediaMode === "video"
+                ? "Describe the video you want to generate..."
+                : "Message ATOMIC AI..."
+          }
           aria-label="Message input"
           className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[15px] leading-6 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
@@ -183,6 +220,53 @@ export function Composer({
             >
               <Paperclip className="h-4 w-4" />
             </button>
+
+            {/* Quick Media Generation Buttons (Image & Video) */}
+            <div
+              role="group"
+              aria-label="Media generation modes"
+              className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-0.5"
+            >
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={() => {
+                  setMediaMode((prev) => (prev === "image" ? "none" : "image"));
+                  textareaRef.current?.focus();
+                }}
+                title="Generate image with Replicate"
+                aria-label="Generate image"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50",
+                  mediaMode === "image"
+                    ? "bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                )}
+              >
+                <ImageIcon className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Image</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={() => {
+                  setMediaMode((prev) => (prev === "video" ? "none" : "video"));
+                  textareaRef.current?.focus();
+                }}
+                title="Generate video with Replicate"
+                aria-label="Generate video"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50",
+                  mediaMode === "video"
+                    ? "bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                )}
+              >
+                <Video className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Video</span>
+              </button>
+            </div>
 
             <ModelSelector
               value={selectedModel}

@@ -127,4 +127,41 @@ describe("ArtifactPreviewCard & Loading State", () => {
     expect(screen.getByText("1344 × 768 (16:9)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /download image/i })).toBeInTheDocument();
   });
+
+  it("renders video loading card and generated video player artifact", () => {
+    const { rerender } = render(
+      <ArtifactLoadingCard
+        projectType="video"
+        stage="Simulating & rendering video with Minimax..."
+      />
+    );
+    expect(screen.getByText("Generating your video...")).toBeInTheDocument();
+    expect(screen.getAllByText(/rendering video with Minimax/i).length).toBeGreaterThan(0);
+
+    const videoArtifact: ArtifactItem = {
+      ...SAMPLE_ARTIFACT,
+      id: "art-vid-1",
+      title: "Eagle Soaring",
+      description: "Video · minimax/video-01",
+      project_type: "video",
+      runtime_type: "video",
+      entry_file: "video.json",
+      files: [
+        {
+          path: "video.json",
+          language: "json",
+          content: JSON.stringify({
+            src: "https://replicate.delivery/pbxt/example-video.mp4",
+            model: "minimax/video-01",
+            prompt: "Eagle soaring over misty mountains",
+          }),
+        },
+      ],
+    };
+
+    rerender(<ArtifactPreviewCard artifact={videoArtifact} />);
+    expect(screen.getByText("Eagle soaring over misty mountains")).toBeInTheDocument();
+    expect(screen.getByText("minimax/video-01")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /download video/i })).toBeInTheDocument();
+  });
 });

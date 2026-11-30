@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     replicate_free_tier_verified: bool = False
     replicate_verified_free_models: str = ""
     replicate_image_model: str = "black-forest-labs/flux-schnell"
+    replicate_video_model: str = "minimax/video-01"
 
     # Gateway timing, verification & cache
     verify_models_on_refresh: bool = True
