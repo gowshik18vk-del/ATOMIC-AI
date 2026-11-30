@@ -1,14 +1,11 @@
 import { getApps, initializeApp } from "firebase/app";
 import {
-  createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
-  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
-  updateProfile,
   type UserCredential,
 } from "firebase/auth";
 
@@ -36,21 +33,13 @@ export function formatFirebaseAuthError(err: unknown): string {
         ? "127.0.0.1 is not authorized for Google Sign-In. Open http://localhost:8001 instead, or add 127.0.0.1 to Firebase Authorized Domains."
         : `Domain "${host}" is not authorized in Firebase Auth. Add "${host}" under Firebase Console -> Authentication -> Settings -> Authorized domains.`;
     case "auth/operation-not-allowed":
-      return "This sign-in method is not enabled yet in Firebase Console (Authentication -> Sign-in method).";
+      return "Google Sign-In is not enabled yet in Firebase Console (Authentication -> Sign-in method).";
     case "auth/popup-closed-by-user":
       return "Sign-in popup was closed before completing.";
     case "auth/cancelled-popup-request":
       return "Another sign-in request interrupted the popup. Please try again.";
-    case "auth/invalid-credential":
-    case "auth/wrong-password":
-    case "auth/user-not-found":
-      return "Invalid email or password.";
-    case "auth/email-already-in-use":
-      return "An account already exists with this email. Switch to Sign In.";
-    case "auth/weak-password":
-      return "Password must be at least 6 characters.";
     default:
-      return (err as Error)?.message || "Firebase authentication failed.";
+      return (err as Error)?.message || "Firebase Google authentication failed.";
   }
 }
 
@@ -73,31 +62,6 @@ export async function consumeFirebaseRedirectIdToken(): Promise<string | null> {
     const result = await getRedirectResult(firebaseAuth);
     if (!result?.user) return null;
     return await result.user.getIdToken();
-  } catch (err) {
-    throw new Error(formatFirebaseAuthError(err));
-  }
-}
-
-export async function signInWithEmailFirebase(email: string, password: string): Promise<string> {
-  try {
-    const result = await signInWithEmailAndPassword(firebaseAuth, email, password);
-    return await result.user.getIdToken();
-  } catch (err) {
-    throw new Error(formatFirebaseAuthError(err));
-  }
-}
-
-export async function signUpWithEmailFirebase(
-  email: string,
-  password: string,
-  displayName?: string
-): Promise<string> {
-  try {
-    const result = await createUserWithEmailAndPassword(firebaseAuth, email, password);
-    if (displayName?.trim()) {
-      await updateProfile(result.user, { displayName: displayName.trim() });
-    }
-    return await result.user.getIdToken(true);
   } catch (err) {
     throw new Error(formatFirebaseAuthError(err));
   }

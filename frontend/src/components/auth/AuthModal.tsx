@@ -1,18 +1,15 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Gift, Infinity as InfinityIcon, LogIn, LogOut, Mail, ShieldCheck, X } from "lucide-react";
+import { Infinity as InfinityIcon, KeyRound, LogOut, X } from "lucide-react";
 import {
   useApplyReferral,
   useAuthStatus,
   useFirebaseLogin,
-  useOwnerLogin,
 } from "../../hooks/useAppQueries";
 import { setStoredSessionToken } from "../../lib/api-client";
 import {
-  signInWithEmailFirebase,
   signInWithGoogleFirebase,
   signOutFirebase,
-  signUpWithEmailFirebase,
 } from "../../lib/firebase";
 import { useAppStore } from "../../store/useAppStore";
 import { Badge } from "../ui/Badge";
@@ -45,33 +42,14 @@ export function AuthModal() {
   const { authModalOpen, setAuthModalOpen } = useAppStore();
   const { data: auth } = useAuthStatus();
   const firebaseLogin = useFirebaseLogin();
-  const ownerLogin = useOwnerLogin();
   const applyReferral = useApplyReferral();
   const qc = useQueryClient();
 
-  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
-  const [emailInput, setEmailInput] = useState("");
-  const [passwordInput, setPasswordInput] = useState("");
-  const [nameInput, setNameInput] = useState("");
-  const [referralInput, setReferralInput] = useState("");
-  const [ownerToken, setOwnerToken] = useState("");
-  const [showOwnerForm, setShowOwnerForm] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [accessCode, setAccessCode] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   if (!authModalOpen) return null;
-
-  const referralLink = auth
-    ? `${window.location.origin}/?ref=${encodeURIComponent(auth.referral_code)}`
-    : "";
-
-  const handleCopyReferral = async () => {
-    if (!referralLink) return;
-    await navigator.clipboard.writeText(referralLink);
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 1800);
-  };
 
   const handleSignOut = async () => {
     await signOutFirebase();
@@ -95,42 +73,20 @@ export function AuthModal() {
     }
   };
 
-  const handleEmailAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!emailInput.trim() || !passwordInput || authBusy) return;
-    setFeedback(null);
-    setAuthBusy(true);
-    try {
-      const idToken =
-        authMode === "signup"
-          ? await signUpWithEmailFirebase(emailInput.trim(), passwordInput, nameInput)
-          : await signInWithEmailFirebase(emailInput.trim(), passwordInput);
-      await firebaseLogin.mutateAsync(idToken);
-      setEmailInput("");
-      setPasswordInput("");
-      setNameInput("");
-      setFeedback(authMode === "signup" ? "Account created and signed in!" : "Signed in successfully!");
-    } catch (err) {
-      setFeedback((err as Error).message || "Authentication failed.");
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
       <div
         role="dialog"
-        aria-label="Account, Credits & Referrals"
+        aria-label="Account & Credits"
         className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 shadow-xl space-y-5"
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
           <div>
             <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              Account, Credits & Referrals
+              Account & Credits
             </h2>
             <p className="text-xs text-[var(--text-secondary)]">
-              Sign in with Google or share your referral link for 10,000 daily credits.
+              Sign in with Firebase Google Authentication to unlock all AI models.
             </p>
           </div>
           <button
@@ -153,7 +109,7 @@ export function AuthModal() {
                   {auth.is_unlimited ? (
                     <Badge variant="accent">
                       <InfinityIcon className="h-3 w-3" />
-                      Owner Unlimited
+                      Unlimited
                     </Badge>
                   ) : auth.daily_credit_limit >= 10000 ? (
                     <Badge variant="success">10,000 / day</Badge>
@@ -185,219 +141,64 @@ export function AuthModal() {
           </div>
         )}
 
-        {/* Firebase Authentication Methods (Only show if not signed in) */}
+        {/* Firebase Google Authentication */}
         {(!auth || auth.auth_provider === "guest" || !auth.email) && (
-          <div className="space-y-4">
-            {/* Firebase Google Sign-In (Primary) */}
-            <button
-              type="button"
-              disabled={authBusy || firebaseLogin.isPending}
-              onClick={handleGoogleSignIn}
-              className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-primary)] px-4 py-2.5 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer disabled:opacity-60"
-            >
-              <GoogleIcon className="h-4 w-4" />
-              <span>{authBusy ? "Connecting to Google..." : "Continue with Google"}</span>
-            </button>
+          <button
+            type="button"
+            disabled={authBusy || firebaseLogin.isPending}
+            onClick={handleGoogleSignIn}
+            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-primary)] px-4 py-2.5 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer disabled:opacity-60"
+          >
+            <GoogleIcon className="h-4 w-4" />
+            <span>{authBusy ? "Connecting to Google..." : "Continue with Google"}</span>
+          </button>
+        )}
 
-            {/* Divider */}
-            <div className="relative flex items-center justify-center">
-              <div className="w-full border-t border-[var(--border-subtle)]" />
-              <span className="absolute bg-[var(--bg-elevated)] px-2 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                or
-              </span>
+        {/* Access Code Redemption (ATOMIC AI = 10,000/day, ATOMIC14 = Unlimited) */}
+        {auth && !auth.is_unlimited && (
+          <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+              <KeyRound className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>Redeem Access Code</span>
             </div>
-
-            {/* Firebase Email & Password Sign-In / Sign-Up */}
             <form
-              onSubmit={handleEmailAuth}
-              className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-3.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!accessCode.trim() || applyReferral.isPending) return;
+                applyReferral.mutate(accessCode.trim(), {
+                  onSuccess: (updated) => {
+                    setAccessCode("");
+                    if (updated.is_unlimited) {
+                      setFeedback("Unlimited access unlocked!");
+                    } else {
+                      setFeedback("Upgraded to 10,000 credits/day!");
+                    }
+                  },
+                  onError: (err) => setFeedback((err as Error).message),
+                });
+              }}
+              className="flex items-center gap-2"
             >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                  <Mail className="h-4 w-4 text-[var(--accent)]" />
-                  <span>{authMode === "signup" ? "Create Account" : "Sign In with Email"}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode((m) => (m === "signin" ? "signup" : "signin"));
-                    setFeedback(null);
-                  }}
-                  className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
-                >
-                  {authMode === "signin" ? "Need an account? Sign up" : "Have an account? Sign in"}
-                </button>
-              </div>
-              <div className="space-y-2">
-                {authMode === "signup" && (
-                  <input
-                    type="text"
-                    value={nameInput}
-                    onChange={(e) => setNameInput(e.target.value)}
-                    placeholder="Your name (optional)"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                  />
-                )}
-                <input
-                  type="email"
-                  required
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder="Email address"
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={passwordInput}
-                  onChange={(e) => setPasswordInput(e.target.value)}
-                  placeholder="Password (min 6 characters)"
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                />
-              </div>
+              <input
+                type="text"
+                value={accessCode}
+                onChange={(e) => setAccessCode(e.target.value)}
+                placeholder="Enter access code..."
+                className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-2.5 py-1.5 text-xs focus:border-[var(--accent)] focus:outline-none"
+              />
               <Button
                 type="submit"
                 variant="primary"
                 size="sm"
-                disabled={!emailInput.trim() || passwordInput.length < 6 || authBusy || firebaseLogin.isPending}
-                className="w-full justify-center"
+                disabled={!accessCode.trim() || applyReferral.isPending}
               >
-                <LogIn className="h-3.5 w-3.5" />
-                <span>
-                  {authBusy || firebaseLogin.isPending
-                    ? "Signing in..."
-                    : authMode === "signup"
-                      ? "Create Account"
-                      : "Sign In"}
-                </span>
+                Apply
               </Button>
             </form>
           </div>
         )}
 
-        {/* Referral Sharing & Redemption */}
-        {auth && (
-          <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-              <Gift className="h-4 w-4 text-[var(--accent)]" />
-              <span>Share Referral Link (Friends Get 10,000 Credits/Day)</span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                readOnly
-                value={referralLink}
-                className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-secondary)]"
-              />
-              <Button variant="secondary" size="sm" onClick={handleCopyReferral}>
-                {copiedLink ? (
-                  <Check className="h-3.5 w-3.5 text-[var(--success)]" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-                <span>{copiedLink ? "Copied" : "Copy"}</span>
-              </Button>
-            </div>
-            <div className="text-[11px] text-[var(--text-muted)]">
-              Code: <span className="font-mono font-semibold text-[var(--text-primary)]">{auth.referral_code}</span>
-            </div>
-
-            {!auth.is_unlimited && !auth.referred_by_code && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!referralInput.trim() || applyReferral.isPending) return;
-                  applyReferral.mutate(referralInput.trim(), {
-                    onSuccess: () => {
-                      setReferralInput("");
-                      setFeedback("Referral applied! Upgraded to 10,000 credits/day.");
-                    },
-                    onError: (err) => setFeedback((err as Error).message),
-                  });
-                }}
-                className="flex items-center gap-2 pt-1"
-              >
-                <input
-                  type="text"
-                  value={referralInput}
-                  onChange={(e) => setReferralInput(e.target.value)}
-                  placeholder="Enter friend referral code (e.g. ATOMIC-10K)"
-                  className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-2.5 py-1.5 text-xs focus:border-[var(--accent)] focus:outline-none"
-                />
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="sm"
-                  disabled={!referralInput.trim() || applyReferral.isPending}
-                >
-                  Apply
-                </Button>
-              </form>
-            )}
-          </div>
-        )}
-
-        {/* Owner Unlimited Access */}
-        {!auth?.is_owner && (
-          <div className="border-t border-[var(--border-subtle)] pt-3">
-            {!showOwnerForm ? (
-              <button
-                type="button"
-                onClick={() => setShowOwnerForm(true)}
-                className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>Owner Sign-In (Unlimited Usage)</span>
-              </button>
-            ) : (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!ownerToken.trim() || ownerLogin.isPending) return;
-                  ownerLogin.mutate(
-                    { token: ownerToken.trim() },
-                    {
-                      onSuccess: () => {
-                        setOwnerToken("");
-                        setShowOwnerForm(false);
-                        setFeedback("Signed in as Owner with Unlimited Usage.");
-                      },
-                      onError: (err) => setFeedback((err as Error).message),
-                    }
-                  );
-                }}
-                className="space-y-2"
-              >
-                <input
-                  type="password"
-                  value={ownerToken}
-                  onChange={(e) => setOwnerToken(e.target.value)}
-                  placeholder="Enter OWNER_ADMIN_TOKEN..."
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-3 py-1.5 text-xs focus:border-[var(--accent)] focus:outline-none"
-                />
-                <div className="flex justify-end gap-2">
-                  <Button variant="ghost" size="sm" type="button" onClick={() => setShowOwnerForm(false)}>
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="sm"
-                    disabled={!ownerToken.trim() || ownerLogin.isPending}
-                  >
-                    Unlock Unlimited
-                  </Button>
-                </div>
-              </form>
-            )}
-          </div>
-        )}
-
-        {feedback && (
-          <p className="text-xs text-[var(--accent)]">{feedback}</p>
-        )}
+        {feedback && <p className="text-xs text-[var(--accent)]">{feedback}</p>}
       </div>
     </div>
   );

@@ -154,15 +154,24 @@ def test_credits_5000_default_referral_10000_2x_coding_and_owner_unlimited(api_c
     assert chat_res.status_code == 200
     assert chat_res.json()["credits_charged"] == 240
 
-    # 3. Redeeming owner referral code upgrades signed-in user to 10,000 credits/day
+    # 3. Redeeming ATOMIC AI code upgrades signed-in user to 10,000 credits/day
     ref = api_client.post(
         "/api/auth/referral",
         headers=friend_headers,
-        json={"code": "ATOMIC-10K"},
+        json={"code": "ATOMIC AI"},
     )
     assert ref.status_code == 200
     assert ref.json()["daily_credit_limit"] == 10000
     assert ref.json()["credits_remaining_today"] == 10000 - 240
+
+    # 3b. Redeeming ATOMIC14 code grants Unlimited Usage
+    unlim = api_client.post(
+        "/api/auth/referral",
+        headers=friend_headers,
+        json={"code": "ATOMIC14"},
+    )
+    assert unlim.status_code == 200
+    assert unlim.json()["is_unlimited"] is True
 
     # 4. Atomic AI is completely free (0 credits charged for guest even in Max mode)
     guest_atomic = api_client.post(

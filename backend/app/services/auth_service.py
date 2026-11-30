@@ -361,24 +361,45 @@ def apply_referral_code(
     raw_code: str,
 ) -> UserAccount:
     ensure_owner_referral_account(db, settings)
-    code = raw_code.strip().upper()
+    code = " ".join(raw_code.strip().upper().split())
     if not code:
         raise AppError(
             code="invalid_referral",
-            message="Please enter a referral code.",
+            message="Please enter an access code.",
             status_code=status.HTTP_400_BAD_REQUEST,
         )
+
+    unlimited_code = " ".join((settings.owner_unlimited_code or "ATOMIC14").strip().upper().split())
+    ten_k_code = "ATOMIC AI"
+
+    if code in {"ATOMIC14", unlimited_code}:
+        user.is_unlimited = True
+        user.is_owner = True
+        user.referred_by_code = code
+        user.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(user)
+        return user
+
+    if code == ten_k_code:
+        user.referred_by_code = code
+        user.daily_credit_limit = max(user.daily_credit_limit, settings.referral_daily_credits)
+        user.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(user)
+        return user
+
     if code == user.referral_code.upper():
         raise AppError(
             code="self_referral",
-            message="You cannot apply your own referral code.",
+            message="You cannot apply your own code.",
             status_code=status.HTTP_400_BAD_REQUEST,
         )
     referrer = db.scalar(select(UserAccount).where(UserAccount.referral_code == code))
     if not referrer:
         raise AppError(
             code="referral_not_found",
-            message="Referral code not found. Check the code and try again.",
+            message="Invalid access code. Check the code and try again.",
             status_code=status.HTTP_404_NOT_FOUND,
         )
     if user.referred_by_code and user.daily_credit_limit >= settings.referral_daily_credits:
