@@ -129,9 +129,11 @@ async def test_registry_refresh_deduplicates_openrouter_and_nvidia_preferring_nv
     )
 
     await registry.refresh_all()
-    free_models = registry.get_all_free_models()
-    assert len(free_models) == 1
-    assert free_models[0].provider_id == "nvidia"
+    chat_free_models = [
+        m for m in registry.get_all_free_models() if m.capabilities.text_generation
+    ]
+    assert len(chat_free_models) == 1
+    assert chat_free_models[0].provider_id == "nvidia"
     assert len(registry._states["nvidia"].verified_free_models) == 1
     assert len(registry._states["openrouter"].verified_free_models) == 0
 

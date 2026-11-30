@@ -71,6 +71,7 @@ def test_settings() -> Settings:
         gemini_billing_enabled=False,
         nvidia_free_tier_verified=False,
         cerebras_free_tier_verified=False,
+        gemini_verified_free_models="gemini-3.8-flash,gemini-3-flash-preview,gemini-3.1-flash-lite-preview,gemma-4-31b-it,gemma-4-26b-a4b-it",
         verify_models_on_refresh=False,
         daily_request_limit=50,
         monthly_request_limit=500,
