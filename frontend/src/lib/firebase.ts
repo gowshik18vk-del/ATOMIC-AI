@@ -10,12 +10,13 @@ import {
 } from "firebase/auth";
 
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyCc6pq5o8YlQVmNdLMbxGeOAQY4EaAJCL4",
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "atomic-apex.firebaseapp.com",
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "atomic-apex",
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "atomic-apex.firebasestorage.app",
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "516157464167",
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:516157464167:web:487608edb6740e4c0efec2",
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyC_3i2im__wh9QMdLmVb3wE39gxTIO16YI",
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "atomic-ai-fafdc.firebaseapp.com",
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "atomic-ai-fafdc",
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "atomic-ai-fafdc.firebasestorage.app",
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "565586754985",
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:565586754985:web:77756f95bc9562107b58b8",
+  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || "G-9KJY9TRWQ0",
 };
 
 const firebaseApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);

@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     owner_admin_token: str = ""
     owner_email: str = ""
     auth_secret: str = "atomic-ai-dev-session-secret-change-in-prod"
-    firebase_project_id: str = "atomic-apex"
+    firebase_project_id: str = "atomic-ai-fafdc"
     rate_limit_rpm: int = Field(default=60, ge=1)
     max_request_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
 

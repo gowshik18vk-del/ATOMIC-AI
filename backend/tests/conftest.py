@@ -30,7 +30,7 @@ def make_firebase_id_token(
     email: str = "user@example.com",
     name: str = "Firebase User",
     provider: str = "google.com",
-    project_id: str = "atomic-apex",
+    project_id: str = "atomic-ai-fafdc",
 ) -> str:
     """Seed the in-memory JWKS cache with our test RSA key and mint a valid Firebase ID token."""
     auth_service._FIREBASE_JWKS_CACHE["keys"] = {"test-firebase-kid": _TEST_PUBLIC_JWK}

@@ -139,7 +139,7 @@ describe("ModelSelector", () => {
       referral_code: "ATOMIC-USR",
       referred_by_code: null,
       firebase_enabled: true,
-      firebase_project_id: "atomic-apex",
+      firebase_project_id: "atomic-ai-fafdc",
     });
 
     const onChange = vi.fn();
@@ -267,7 +267,7 @@ describe("ModelSelector", () => {
       referral_code: "ATOMIC-ABC",
       referred_by_code: null,
       firebase_enabled: true,
-      firebase_project_id: "atomic-apex",
+      firebase_project_id: "atomic-ai-fafdc",
     });
 
     const onChange = vi.fn();
