@@ -5,6 +5,8 @@ export type AvailabilityStatus = "available" | "unavailable" | "rate_limited" | 
 export interface ModelCapabilities {
   text_generation: boolean;
   image_input: boolean;
+  image_generation?: boolean;
+  video_generation?: boolean;
   tool_calling: boolean;
   structured_json: boolean;
   streaming: boolean;

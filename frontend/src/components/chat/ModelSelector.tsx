@@ -29,12 +29,15 @@ const TASK_LABELS: Record<string, string> = {
   coding: "Coding · 2x",
   deep_research: "Deep Research",
   speed: "Speed",
+  image_generation: "Image · 150 cr",
+  video_generation: "Video · 300 cr",
 };
 
-type ModelCategory = "Flagship" | "Coding & Reasoning" | "Fast & Lite" | "General & Multimodal";
+type ModelCategory = "Flagship" | "Image & Video" | "Coding & Reasoning" | "Fast & Lite" | "General & Multimodal";
 
 const CATEGORY_ORDER: ModelCategory[] = [
   "Flagship",
+  "Image & Video",
   "Coding & Reasoning",
   "Fast & Lite",
   "General & Multimodal",
@@ -50,6 +53,9 @@ export function isAtomicAiModel(model: NormalizedModel): boolean {
 export function getModelCategory(model: NormalizedModel): ModelCategory {
   if (isAtomicAiModel(model)) {
     return "Flagship";
+  }
+  if (model.capabilities.image_generation || model.capabilities.video_generation) {
+    return "Image & Video";
   }
   const combined = `${model.model_id} ${model.model_name}`;
   if (
@@ -135,6 +141,7 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
   const categorizedGroups = useMemo(() => {
     const buckets: Record<ModelCategory, NormalizedModel[]> = {
       Flagship: [],
+      "Image & Video": [],
       "Coding & Reasoning": [],
       "Fast & Lite": [],
       "General & Multimodal": [],

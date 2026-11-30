@@ -19,6 +19,7 @@ from app.providers.eligibility import (
 )
 from app.providers.gemini import GeminiAdapter
 from app.providers.groq import GroqAdapter
+from app.providers.media import AtomicMediaAdapter
 from app.providers.nvidia import NVIDIAAdapter
 from app.providers.openrouter import OpenRouterAdapter
 from app.providers.replicate import ReplicateAdapter
@@ -67,6 +68,7 @@ class ModelRegistry:
                 "groq": GroqAdapter(settings),
                 "cerebras": CerebrasAdapter(settings),
                 "replicate": ReplicateAdapter(settings),
+                "atomic-media": AtomicMediaAdapter(settings),
             }
         self._states: dict[str, ProviderHealthState] = {
             pid: ProviderHealthState(

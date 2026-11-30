@@ -148,7 +148,10 @@ class AutoModelSelector:
         candidates = [
             m
             for m in self.registry.get_all_free_models()
-            if is_model_strictly_free(m) and m.availability_status == AvailabilityStatus.AVAILABLE
+            if is_model_strictly_free(m)
+            and m.availability_status == AvailabilityStatus.AVAILABLE
+            and not m.capabilities.image_generation
+            and not m.capabilities.video_generation
         ]
         if guest_only:
             atomic_candidates = [m for m in candidates if is_atomic_ai_model(m)]

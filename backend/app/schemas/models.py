@@ -21,6 +21,8 @@ class AvailabilityStatus(str, Enum):
 class ModelCapabilities(BaseModel):
     text_generation: bool = True
     image_input: bool = False
+    image_generation: bool = False
+    video_generation: bool = False
     tool_calling: bool = False
     structured_json: bool = False
     streaming: bool = True

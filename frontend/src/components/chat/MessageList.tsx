@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   Copy,
+  Download,
   Edit3,
   FastForward,
   RotateCcw,
@@ -148,6 +149,72 @@ export function MessageList({
                 </div>
 
                 <MarkdownRenderer content={msg.content} />
+
+                {msg.attachments &&
+                  msg.attachments.some(
+                    (a) =>
+                      a.data_url &&
+                      (a.mime_type?.startsWith("image/") || a.mime_type?.startsWith("video/"))
+                  ) && (
+                    <div className="mt-3 space-y-3">
+                      {msg.attachments.map((att, idx) => {
+                        if (!att.data_url) return null;
+                        if (att.mime_type?.startsWith("image/")) {
+                          return (
+                            <div
+                              key={idx}
+                              className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] max-w-lg"
+                            >
+                              <img
+                                src={att.data_url}
+                                alt={att.name || "Generated image"}
+                                className="w-full h-auto max-h-[480px] object-contain bg-black/5"
+                              />
+                              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                                <span className="truncate">{att.name || "generated-image.jpg"}</span>
+                                <a
+                                  href={att.data_url}
+                                  download={att.name || "atomic-image.jpg"}
+                                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  Download
+                                </a>
+                              </div>
+                            </div>
+                          );
+                        }
+                        if (att.mime_type?.startsWith("video/")) {
+                          return (
+                            <div
+                              key={idx}
+                              className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] max-w-lg"
+                            >
+                              <video
+                                src={att.data_url}
+                                controls
+                                playsInline
+                                loop
+                                className="w-full h-auto max-h-[480px] bg-black"
+                              />
+                              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                                <span className="truncate">{att.name || "generated-video.mp4"}</span>
+                                <a
+                                  href={att.data_url}
+                                  download={att.name || "atomic-video.mp4"}
+                                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  Download
+                                </a>
+                              </div>
+                            </div>
+                          );
+                        }
+                        return null;
+                      })}
+                    </div>
+                  )}
 
                 {msg.artifact && <ArtifactPreviewCard artifact={msg.artifact} />}
 

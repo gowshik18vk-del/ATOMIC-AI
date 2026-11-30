@@ -111,7 +111,15 @@ def filter_verified_free_models(models: list[NormalizedModel]) -> list[Normalize
 
 def deduplicate_models(models: list[NormalizedModel]) -> list[NormalizedModel]:
     """Keep at most one working free instance per unique underlying model."""
-    provider_priority = {"gemini": 5, "groq": 4, "nvidia": 3, "cerebras": 2, "replicate": 2, "openrouter": 1}
+    provider_priority = {
+        "atomic-media": 6,
+        "gemini": 5,
+        "groq": 4,
+        "nvidia": 3,
+        "cerebras": 2,
+        "replicate": 2,
+        "openrouter": 1,
+    }
     chosen: dict[str, NormalizedModel] = {}
 
     for m in models:
@@ -168,6 +176,18 @@ def assign_model_credit_metadata(model: NormalizedModel) -> NormalizedModel:
         model.credit_multiplier = 0.0
         model.credit_cost = 0
         model.recommended_task = "flagship"
+        return model
+
+    if model.capabilities.video_generation:
+        model.credit_multiplier = 1.0
+        model.credit_cost = 300
+        model.recommended_task = "video_generation"
+        return model
+
+    if model.capabilities.image_generation:
+        model.credit_multiplier = 1.0
+        model.credit_cost = 150
+        model.recommended_task = "image_generation"
         return model
 
     is_coding_or_flagship_2x = any(
