@@ -79,9 +79,11 @@ export function Composer({
     const trimmed = text.trim();
     if ((!trimmed && attachments.length === 0) || isStreaming) return;
     let finalPrompt = trimmed;
-    if (mediaMode === "image" && trimmed && !trimmed.toLowerCase().startsWith("[image]")) {
+    const isImageGeneration = mediaMode === "image" || Boolean(activeModelMeta?.capabilities.image_generation);
+    const isVideoGeneration = mediaMode === "video" || Boolean(activeModelMeta?.capabilities.video_generation);
+    if (isImageGeneration && trimmed && !trimmed.toLowerCase().startsWith("[image]")) {
       finalPrompt = `[image] ${trimmed}`;
-    } else if (mediaMode === "video" && trimmed && !trimmed.toLowerCase().startsWith("[video]")) {
+    } else if (isVideoGeneration && trimmed && !trimmed.toLowerCase().startsWith("[video]")) {
       finalPrompt = `[video] ${trimmed}`;
     }
     onSend(finalPrompt || "Analyze the attached files.", attachments);
@@ -187,9 +189,9 @@ export function Composer({
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={
-            mediaMode === "image"
+            mediaMode === "image" || activeModelMeta?.capabilities.image_generation
               ? "Describe the image you want to generate..."
-              : mediaMode === "video"
+              : mediaMode === "video" || activeModelMeta?.capabilities.video_generation
                 ? "Describe the video you want to generate..."
                 : "Message ATOMIC AI..."
           }
