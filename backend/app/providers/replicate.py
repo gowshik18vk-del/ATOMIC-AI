@@ -98,6 +98,12 @@ class ReplicateAdapter(ProviderAdapter):
         try:
             resp = await client.get(url, headers=self._headers())
             if resp.status_code >= 400:
+                if resp.status_code == 401:
+                    return CredentialValidationResult(
+                        valid=False,
+                        status="invalid_key",
+                        message="Replicate API key is invalid or has expired (401 Unauthorized). Check replicate.com for an active token.",
+                    )
                 err = self.normalize_error(resp.status_code, resp.text)
                 return CredentialValidationResult(valid=False, status="error", message=err.message)
             body = resp.json()
@@ -210,6 +216,14 @@ class ReplicateAdapter(ProviderAdapter):
                 json={"input": model_input},
             )
             if resp.status_code >= 400:
+                if resp.status_code == 401:
+                    raise AppError(
+                        code="provider_auth_error",
+                        message="Your Replicate API key is invalid or has expired (401 Unauthorized). Please provide an active API token from replicate.com/account/api-tokens.",
+                        status_code=401,
+                        provider_id=self.provider_id,
+                        retryable=False,
+                    )
                 raise self.normalize_error(resp.status_code, resp.text)
             prediction = resp.json()
 
