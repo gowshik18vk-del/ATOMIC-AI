@@ -347,6 +347,7 @@ class ChatService:
         image_intent: ImageIntent,
         client_id: str,
         user: Optional[UserAccount],
+        requested_model: Optional[str] = None,
     ) -> tuple[Message, ArtifactOut, str, str, int, int]:
         if user is not None and user.auth_provider == "guest":
             raise AppError(
@@ -366,7 +367,8 @@ class ChatService:
         img_src: Optional[str] = None
         aspect_ratio = image_intent.aspect_ratio or "1:1"
         dimensions = image_intent.dimensions or "1024 × 1024"
-        model_id = "atomic-image-sana"
+        fallback_model = requested_model if requested_model and "atomic-image" in requested_model else "atomic-image-flux"
+        model_id = fallback_model
         provider_id = "atomic-media"
         provider_name = "Atomic Media"
 
@@ -396,9 +398,10 @@ class ChatService:
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     retryable=True,
                 )
-            mime_type, data_url = await media_adapter.generate_image(image_intent.prompt)
+            target_model = requested_model if requested_model and "atomic-image" in requested_model else "atomic-image-flux"
+            mime_type, data_url = await media_adapter.generate_image(image_intent.prompt, model_id=target_model)
             img_src = data_url
-            model_id = "atomic-image-sana"
+            model_id = target_model
             provider_id = "atomic-media"
             provider_name = "Atomic Media"
 
@@ -626,7 +629,7 @@ class ChatService:
         image_intent = detect_image_intent(latest_user_text)
         if image_intent:
             assistant_msg, artifact_out, provider_name, model_id, credits_charged, latency_ms = (
-                await self._run_image_generation_turn(db, conv, image_intent, client_id, user)
+                await self._run_image_generation_turn(db, conv, image_intent, client_id, user, requested_model=req.model_id)
             )
             return ChatCompletionResponse(
                 conversation_id=conv.id,
@@ -820,9 +823,10 @@ class ChatService:
                     )
                 replicate = self.registry.get_adapter("replicate")
                 use_replicate = isinstance(replicate, ReplicateAdapter) and replicate.is_configured()
+                chosen_image_model = req.model_id if req.model_id and "atomic-image" in req.model_id else "atomic-image-flux"
                 model_slug = (
                     replicate.settings.replicate_image_model or "black-forest-labs/flux-schnell"
-                ).strip() if use_replicate else "atomic-image-sana"
+                ).strip() if use_replicate else chosen_image_model
                 meta_prov_id = "replicate" if use_replicate else "atomic-media"
                 meta_prov_name = replicate.provider_name if use_replicate else "Atomic Media"
 
@@ -849,7 +853,7 @@ class ChatService:
                     },
                 )
                 assistant_msg, artifact_out, provider_name, model_id, credits_charged, latency_ms = (
-                    await self._run_image_generation_turn(db, conv, image_intent, client_id, user)
+                    await self._run_image_generation_turn(db, conv, image_intent, client_id, user, requested_model=req.model_id)
                 )
                 artifact_dict = artifact_out.model_dump(mode="json")
                 yield _sse_event("delta", {"text": assistant_msg.content})

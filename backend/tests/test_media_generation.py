@@ -13,6 +13,7 @@ def test_atomic_media_models_have_free_pricing_and_credit_costs(test_settings):
 
     models = asyncio.run(adapter.list_models())
     by_id = {m.model_id: m for m in models}
+    assert "atomic-image-flux" in by_id
     assert "atomic-image-sana" in by_id
     assert "atomic-video-ltx" in by_id
 
@@ -157,7 +158,7 @@ def test_image_and_video_intent_falls_back_to_atomic_media_without_replicate(api
     )
     assert res.status_code == 200
     assert "artifact_ready" in res.text
-    assert "atomic-image-sana" in res.text
+    assert "atomic-image-" in res.text
 
     # User sends "[video] drone flight over mountains"
     res_vid = api_client.post(

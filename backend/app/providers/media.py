@@ -51,7 +51,9 @@ class AtomicMediaAdapter(ProviderAdapter):
 
     async def list_raw_models(self) -> list[dict[str, Any]]:
         return [
+            {"id": "atomic-image-flux", "kind": "image"},
             {"id": "atomic-image-sana", "kind": "image"},
+            {"id": "atomic-image-turbo", "kind": "image"},
             {"id": "atomic-video-ltx", "kind": "video"},
         ]
 
@@ -73,13 +75,13 @@ class AtomicMediaAdapter(ProviderAdapter):
     def normalize_model(self, raw: dict[str, Any]) -> Optional[NormalizedModel]:
         mid = raw.get("id", "")
         now = datetime.now(timezone.utc)
-        if mid == "atomic-image-sana":
+        if mid == "atomic-image-flux":
             return NormalizedModel(
-                model_id="atomic-image-sana",
-                model_name="Atomic Image (Sana)",
+                model_id="atomic-image-flux",
+                model_name="Atomic Image (FLUX.1)",
                 provider_id=self.provider_id,
                 provider_name=self.provider_name,
-                description="Free AI image generation model powered by Sana.",
+                description="Photorealistic, high-fidelity AI image generation model powered by FLUX.1.",
                 context_length=4096,
                 input_price=0.0,
                 output_price=0.0,
@@ -93,7 +95,63 @@ class AtomicMediaAdapter(ProviderAdapter):
                 streaming_supported=False,
                 free_tier_eligible=True,
                 eligibility_status=FreeEligibilityStatus.VERIFIED_FREE,
-                eligibility_reason="Verified zero-cost public image generation endpoint.",
+                eligibility_reason="Verified zero-cost public FLUX.1 image generation endpoint.",
+                availability_status=AvailabilityStatus.AVAILABLE,
+                supported_parameters=[],
+                credit_cost=150,
+                credit_multiplier=1.0,
+                recommended_task="Image Generation · 150 cr",
+                last_verified_at=now,
+            )
+        if mid == "atomic-image-sana":
+            return NormalizedModel(
+                model_id="atomic-image-sana",
+                model_name="Atomic Image (Sana)",
+                provider_id=self.provider_id,
+                provider_name=self.provider_name,
+                description="Fast, lightweight 4K AI image generation model powered by Sana.",
+                context_length=4096,
+                input_price=0.0,
+                output_price=0.0,
+                capabilities=ModelCapabilities(
+                    text_generation=False,
+                    image_input=False,
+                    image_generation=True,
+                    video_generation=False,
+                    streaming=False,
+                ),
+                streaming_supported=False,
+                free_tier_eligible=True,
+                eligibility_status=FreeEligibilityStatus.VERIFIED_FREE,
+                eligibility_reason="Verified zero-cost public Sana image generation endpoint.",
+                availability_status=AvailabilityStatus.AVAILABLE,
+                supported_parameters=[],
+                credit_cost=150,
+                credit_multiplier=1.0,
+                recommended_task="Image Generation · 150 cr",
+                last_verified_at=now,
+            )
+        if mid == "atomic-image-turbo":
+            return NormalizedModel(
+                model_id="atomic-image-turbo",
+                model_name="Atomic Image (Turbo)",
+                provider_id=self.provider_id,
+                provider_name=self.provider_name,
+                description="High-speed real-time AI image synthesis powered by SDXL-Turbo.",
+                context_length=4096,
+                input_price=0.0,
+                output_price=0.0,
+                capabilities=ModelCapabilities(
+                    text_generation=False,
+                    image_input=False,
+                    image_generation=True,
+                    video_generation=False,
+                    streaming=False,
+                ),
+                streaming_supported=False,
+                free_tier_eligible=True,
+                eligibility_status=FreeEligibilityStatus.VERIFIED_FREE,
+                eligibility_reason="Verified zero-cost public Turbo image generation endpoint.",
                 availability_status=AvailabilityStatus.AVAILABLE,
                 supported_parameters=[],
                 credit_cost=150,
@@ -104,10 +162,10 @@ class AtomicMediaAdapter(ProviderAdapter):
         if mid == "atomic-video-ltx":
             return NormalizedModel(
                 model_id="atomic-video-ltx",
-                model_name="Atomic Video (LTX)",
+                model_name="Atomic Video (LTX HD)",
                 provider_id=self.provider_id,
                 provider_name=self.provider_name,
-                description="Free AI text-to-video generation model powered by LTX-Video.",
+                description="Enhanced HD text-to-video generation powered by LTX-Video with texture improvement.",
                 context_length=4096,
                 input_price=0.0,
                 output_price=0.0,
@@ -131,10 +189,17 @@ class AtomicMediaAdapter(ProviderAdapter):
             )
         return None
 
-    async def generate_image(self, prompt: str) -> tuple[str, str]:
-        """Generate a JPEG image via Pollinations Sana and return (mime_type, data_url)."""
+    async def generate_image(self, prompt: str, model_id: str = "atomic-image-flux") -> tuple[str, str]:
+        """Generate an image via Pollinations (FLUX.1, Sana, or Turbo) and return (mime_type, data_url)."""
+        model_slug = "flux"
+        mid = (model_id or "").lower()
+        if "sana" in mid:
+            model_slug = "sana"
+        elif "turbo" in mid:
+            model_slug = "turbo"
+
         encoded_prompt = quote(prompt.strip()[:800], safe="")
-        url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?model=sana&width=1024&height=1024&nologo=true"
+        url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?model={model_slug}&width=1024&height=1024&nologo=true"
         if self._injected_client is not None:
             resp = await self._injected_client.get(url, follow_redirects=True, timeout=45.0)
         else:
@@ -157,18 +222,18 @@ class AtomicMediaAdapter(ProviderAdapter):
         payload = {
             "data": [
                 prompt.strip()[:600],
-                "low quality, blurry, distorted, watermark",
+                "worst quality, inconsistent motion, blurry, jittery, distorted, low resolution, bad anatomy",
                 None,
                 None,
                 512,
                 704,
                 "text-to-video",
-                2,
+                2.0,
                 9,
                 42,
                 True,
-                3,
-                False,
+                1.0,
+                True,
             ]
         }
         init_resp = await client.post(
