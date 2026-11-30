@@ -120,9 +120,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.include_router(plugins.router, prefix=api_prefix)
     app.include_router(admin.router, prefix=api_prefix)
 
-    # Serve built Vite frontend locally as a single origin when not running on Vercel
-    dist_dir = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
-    if not os.environ.get("VERCEL") and dist_dir.is_dir():
+    # Serve built Vite frontend locally or when Vercel routes root traffic to FastAPI
+    repo_dist_dir = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+    bundled_static_dir = Path(__file__).resolve().parent / "static"
+    dist_dir = repo_dist_dir if repo_dist_dir.is_dir() else bundled_static_dir
+    if dist_dir.is_dir():
         assets_dir = dist_dir / "assets"
         if assets_dir.is_dir():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
