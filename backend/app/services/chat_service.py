@@ -357,45 +357,80 @@ class ChatService:
             )
 
         self.router.quota_guard.check_allowance(db, user=user)
-        replicate = self.registry.get_adapter("replicate")
-        if not isinstance(replicate, ReplicateAdapter) or not replicate.is_configured():
-            raise AppError(
-                code="image_provider_unconfigured",
-                message="Image generation is not configured on the server yet (missing REPLICATE_API_KEY).",
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                provider_id="replicate",
-                retryable=False,
-            )
-
         is_unlim = bool(user and (user.is_unlimited or user.is_owner))
         credits_charged = 0 if is_unlim else 120
         if user is not None:
             self.router.quota_guard.check_user_credits(db, user, credits_charged)
 
         started = time.monotonic()
-        img_res = await replicate.generate_image(
-            prompt=image_intent.prompt,
-            aspect_ratio=image_intent.aspect_ratio,
-            dimensions=image_intent.dimensions,
-        )
+        img_src: Optional[str] = None
+        aspect_ratio = image_intent.aspect_ratio or "1:1"
+        dimensions = image_intent.dimensions or "1024 × 1024"
+        model_id = "atomic-image-sana"
+        provider_id = "atomic-media"
+        provider_name = "Atomic Media"
+
+        replicate = self.registry.get_adapter("replicate")
+        if isinstance(replicate, ReplicateAdapter) and replicate.is_configured():
+            try:
+                img_res = await replicate.generate_image(
+                    prompt=image_intent.prompt,
+                    aspect_ratio=image_intent.aspect_ratio,
+                    dimensions=image_intent.dimensions,
+                )
+                img_src = img_res.image_src
+                model_id = img_res.model_id
+                provider_id = replicate.provider_id
+                provider_name = replicate.provider_name
+                aspect_ratio = img_res.aspect_ratio
+                dimensions = img_res.dimensions
+            except Exception:
+                img_src = None
+
+        if not img_src:
+            media_adapter = self.registry.get_adapter("atomic-media")
+            if not media_adapter:
+                raise AppError(
+                    code="image_provider_unconfigured",
+                    message="No image generation provider available.",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    retryable=True,
+                )
+            mime_type, data_url = await media_adapter.generate_image(image_intent.prompt)
+            img_src = data_url
+            model_id = "atomic-image-sana"
+            provider_id = "atomic-media"
+            provider_name = "Atomic Media"
+
         latency_ms = int((time.monotonic() - started) * 1000)
 
-        content_text = f"Generated {img_res.dimensions} ({img_res.aspect_ratio}) image."
+        content_text = f"Generated {dimensions} ({aspect_ratio}) image."
+        mime_type = "image/jpeg"
+        if img_src.startswith("data:image/png"):
+            mime_type = "image/png"
+        elif img_src.startswith("data:image/webp"):
+            mime_type = "image/webp"
+
+        attachments_out = [
+            {"name": "generated-image.jpg", "mime_type": mime_type, "data_url": img_src}
+        ]
+
         assistant_msg = Message(
             conversation_id=conv.id,
             role="assistant",
             content=content_text,
-            model_id=img_res.model_id,
-            provider_id=replicate.provider_id,
+            model_id=model_id,
+            provider_id=provider_id,
             token_usage=UsageMetadata().model_dump(),
+            attachments=attachments_out,
         )
         conv.updated_at = datetime.now(timezone.utc)
         db.add(assistant_msg)
         db.add(
             UsageLedger(
                 client_id=client_id,
-                provider_id=replicate.provider_id,
-                model_id=img_res.model_id,
+                provider_id=provider_id,
+                model_id=model_id,
                 prompt_tokens=0,
                 completion_tokens=0,
                 total_tokens=0,
@@ -409,7 +444,7 @@ class ChatService:
         title_clean = _derive_title(image_intent.prompt)
         artifact_data = {
             "title": title_clean,
-            "description": f"{img_res.dimensions} · {img_res.model_id}",
+            "description": f"{dimensions} · {model_id}",
             "project_type": "image",
             "runtime_type": "image",
             "entry_file": "image.json",
@@ -419,11 +454,11 @@ class ChatService:
                     "language": "json",
                     "content": json.dumps(
                         {
-                            "src": img_res.image_src,
-                            "aspect_ratio": img_res.aspect_ratio,
-                            "dimensions": img_res.dimensions,
-                            "model": img_res.model_id,
-                            "prompt": img_res.prompt,
+                            "src": img_src,
+                            "aspect_ratio": aspect_ratio,
+                            "dimensions": dimensions,
+                            "model": model_id,
+                            "prompt": image_intent.prompt,
                         },
                         ensure_ascii=False,
                     ),
@@ -437,7 +472,7 @@ class ChatService:
             artifact_data=artifact_data,
         )
         artifact_out = ArtifactOut.model_validate(saved_artifact)
-        return assistant_msg, artifact_out, replicate.provider_name, img_res.model_id, credits_charged, latency_ms
+        return assistant_msg, artifact_out, provider_name, model_id, credits_charged, latency_ms
 
     async def _run_video_generation_turn(
         self,
@@ -456,41 +491,66 @@ class ChatService:
             )
 
         self.router.quota_guard.check_allowance(db, user=user)
-        replicate = self.registry.get_adapter("replicate")
-        if not isinstance(replicate, ReplicateAdapter) or not replicate.is_configured():
-            raise AppError(
-                code="video_provider_unconfigured",
-                message="Video generation is not configured on the server yet (missing REPLICATE_API_KEY).",
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                provider_id="replicate",
-                retryable=False,
-            )
-
         is_unlim = bool(user and (user.is_unlimited or user.is_owner))
         credits_charged = 0 if is_unlim else 250
         if user is not None:
             self.router.quota_guard.check_user_credits(db, user, credits_charged)
 
         started = time.monotonic()
-        vid_res = await replicate.generate_video(prompt=video_intent.prompt)
+        vid_src: Optional[str] = None
+        model_id = "atomic-video-ltx"
+        provider_id = "atomic-media"
+        provider_name = "Atomic Media"
+
+        replicate = self.registry.get_adapter("replicate")
+        if isinstance(replicate, ReplicateAdapter) and replicate.is_configured():
+            try:
+                vid_res = await replicate.generate_video(prompt=video_intent.prompt)
+                vid_src = vid_res.video_src
+                model_id = vid_res.model_id
+                provider_id = replicate.provider_id
+                provider_name = replicate.provider_name
+            except Exception:
+                vid_src = None
+
+        if not vid_src:
+            media_adapter = self.registry.get_adapter("atomic-media")
+            if not media_adapter:
+                raise AppError(
+                    code="video_provider_unconfigured",
+                    message="No video generation provider available.",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    retryable=True,
+                )
+            mime_type, data_url = await media_adapter.generate_video(video_intent.prompt)
+            vid_src = data_url
+            model_id = "atomic-video-ltx"
+            provider_id = "atomic-media"
+            provider_name = "Atomic Media"
+
         latency_ms = int((time.monotonic() - started) * 1000)
 
-        content_text = f"Generated video with {vid_res.model_id}."
+        content_text = f"Generated video with {model_id}."
+        attachments_out = [
+            {"name": "generated-video.mp4", "mime_type": "video/mp4", "data_url": vid_src}
+        ]
+
         assistant_msg = Message(
             conversation_id=conv.id,
             role="assistant",
             content=content_text,
-            model_id=vid_res.model_id,
-            provider_id=replicate.provider_id,
+            model_id=model_id,
+            provider_id=provider_id,
             token_usage=UsageMetadata().model_dump(),
+            attachments=attachments_out,
         )
         conv.updated_at = datetime.now(timezone.utc)
         db.add(assistant_msg)
         db.add(
             UsageLedger(
                 client_id=client_id,
-                provider_id=replicate.provider_id,
-                model_id=vid_res.model_id,
+                provider_id=provider_id,
+                model_id=model_id,
                 prompt_tokens=0,
                 completion_tokens=0,
                 total_tokens=0,
@@ -504,7 +564,7 @@ class ChatService:
         title_clean = _derive_title(video_intent.prompt)
         artifact_data = {
             "title": title_clean,
-            "description": f"Video · {vid_res.model_id}",
+            "description": f"Video · {model_id}",
             "project_type": "video",
             "runtime_type": "video",
             "entry_file": "video.json",
@@ -514,9 +574,9 @@ class ChatService:
                     "language": "json",
                     "content": json.dumps(
                         {
-                            "src": vid_res.video_src,
-                            "model": vid_res.model_id,
-                            "prompt": vid_res.prompt,
+                            "src": vid_src,
+                            "model": model_id,
+                            "prompt": video_intent.prompt,
                         },
                         ensure_ascii=False,
                     ),
@@ -530,7 +590,7 @@ class ChatService:
             artifact_data=artifact_data,
         )
         artifact_out = ArtifactOut.model_validate(saved_artifact)
-        return assistant_msg, artifact_out, replicate.provider_name, vid_res.model_id, credits_charged, latency_ms
+        return assistant_msg, artifact_out, provider_name, model_id, credits_charged, latency_ms
 
     async def complete_once(
         self,
@@ -551,7 +611,7 @@ class ChatService:
             return ChatCompletionResponse(
                 conversation_id=conv.id,
                 message_id=assistant_msg.id,
-                provider_id="replicate",
+                provider_id=assistant_msg.provider_id,
                 provider_name=provider_name,
                 model_id=model_id,
                 model_name=model_id.split("/")[-1],
@@ -571,7 +631,7 @@ class ChatService:
             return ChatCompletionResponse(
                 conversation_id=conv.id,
                 message_id=assistant_msg.id,
-                provider_id="replicate",
+                provider_id=assistant_msg.provider_id,
                 provider_name=provider_name,
                 model_id=model_id,
                 model_name=model_id.split("/")[-1],
@@ -691,122 +751,125 @@ class ChatService:
             is_explicit_atomic_media = req.provider_id == "atomic-media"
             video_intent = None if is_explicit_atomic_media else detect_video_intent(latest_user_text)
             if video_intent:
+                if user is not None and user.auth_provider == "guest":
+                    raise AppError(
+                        code="sign_in_required",
+                        message="Guests can use Atomic AI text chat for free. Sign in with Google or Email to generate videos.",
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        retryable=False,
+                    )
                 replicate = self.registry.get_adapter("replicate")
-                if isinstance(replicate, ReplicateAdapter) and replicate.is_configured():
-                    if user is not None and user.auth_provider == "guest":
-                        raise AppError(
-                            code="sign_in_required",
-                            message="Guests can use Atomic AI text chat for free. Sign in with Google or Email to generate videos.",
-                            status_code=status.HTTP_403_FORBIDDEN,
-                            retryable=False,
-                        )
-                    model_slug = (
-                        getattr(replicate.settings, "replicate_video_model", None)
-                        or "minimax/video-01"
-                    ).strip()
-                    yield _sse_event(
-                        "meta",
-                        {
-                            "conversation_id": conv.id,
-                            "conversation_title": conv.title,
-                            "user_message_id": user_msg.id if user_msg else None,
-                            "provider_id": "replicate",
-                            "provider_name": replicate.provider_name,
-                            "model_id": model_slug,
-                            "model_name": model_slug.split("/")[-1],
-                            "auto_selected": False,
-                        },
-                    )
-                    yield _sse_event(
-                        "artifact_start",
-                        {
-                            "project_type": "video",
-                            "stage": "Generating your video with Minimax...",
-                        },
-                    )
-                    assistant_msg, artifact_out, provider_name, model_id, credits_charged, latency_ms = (
-                        await self._run_video_generation_turn(db, conv, video_intent, client_id, user)
-                    )
-                    artifact_dict = artifact_out.model_dump(mode="json")
-                    yield _sse_event("delta", {"text": assistant_msg.content})
-                    yield _sse_event("artifact_ready", artifact_dict)
-                    yield _sse_event(
-                        "done",
-                        {
-                            "conversation_id": conv.id,
-                            "message_id": assistant_msg.id,
-                            "provider_id": "replicate",
-                            "provider_name": provider_name,
-                            "model_id": model_id,
-                            "model_name": model_id.split("/")[-1],
-                            "usage": UsageMetadata().model_dump(),
-                            "credits_charged": credits_charged,
-                            "latency_ms": latency_ms,
-                            "artifact": artifact_dict,
-                        },
-                    )
-                    return
-                # Fall back to free Atomic Media video generator (charges 300 credits)
-                req = req.model_copy(update={"provider_id": "atomic-media", "model_id": "atomic-video-ltx"})
+                use_replicate = isinstance(replicate, ReplicateAdapter) and replicate.is_configured()
+                model_slug = (
+                    getattr(replicate.settings, "replicate_video_model", None) or "minimax/video-01"
+                ).strip() if use_replicate else "atomic-video-ltx"
+                meta_prov_id = "replicate" if use_replicate else "atomic-media"
+                meta_prov_name = replicate.provider_name if use_replicate else "Atomic Media"
+
+                yield _sse_event(
+                    "meta",
+                    {
+                        "conversation_id": conv.id,
+                        "conversation_title": conv.title,
+                        "user_message_id": user_msg.id if user_msg else None,
+                        "provider_id": meta_prov_id,
+                        "provider_name": meta_prov_name,
+                        "model_id": model_slug,
+                        "model_name": model_slug.split("/")[-1],
+                        "auto_selected": False,
+                    },
+                )
+                yield _sse_event(
+                    "artifact_start",
+                    {
+                        "project_type": "video",
+                        "stage": "Generating your video...",
+                    },
+                )
+                assistant_msg, artifact_out, provider_name, model_id, credits_charged, latency_ms = (
+                    await self._run_video_generation_turn(db, conv, video_intent, client_id, user)
+                )
+                artifact_dict = artifact_out.model_dump(mode="json")
+                yield _sse_event("delta", {"text": assistant_msg.content})
+                yield _sse_event("artifact_ready", artifact_dict)
+                yield _sse_event(
+                    "done",
+                    {
+                        "conversation_id": conv.id,
+                        "message_id": assistant_msg.id,
+                        "provider_id": assistant_msg.provider_id,
+                        "provider_name": provider_name,
+                        "model_id": model_id,
+                        "model_name": model_id.split("/")[-1],
+                        "usage": UsageMetadata().model_dump(),
+                        "credits_charged": credits_charged,
+                        "latency_ms": latency_ms,
+                        "artifact": artifact_dict,
+                    },
+                )
+                return
 
             image_intent = None if (is_explicit_atomic_media or video_intent) else detect_image_intent(latest_user_text)
             if image_intent:
+                if user is not None and user.auth_provider == "guest":
+                    raise AppError(
+                        code="sign_in_required",
+                        message="Guests can use Atomic AI text chat for free. Sign in with Google or Email to generate images.",
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        retryable=False,
+                    )
                 replicate = self.registry.get_adapter("replicate")
-                if isinstance(replicate, ReplicateAdapter) and replicate.is_configured():
-                    if user is not None and user.auth_provider == "guest":
-                        raise AppError(
-                            code="sign_in_required",
-                            message="Guests can use Atomic AI text chat for free. Sign in with Google or Email to generate images.",
-                            status_code=status.HTTP_403_FORBIDDEN,
-                            retryable=False,
-                        )
-                    model_slug = (replicate.settings.replicate_image_model or "black-forest-labs/flux-schnell").strip()
-                    yield _sse_event(
-                        "meta",
-                        {
-                            "conversation_id": conv.id,
-                            "conversation_title": conv.title,
-                            "user_message_id": user_msg.id if user_msg else None,
-                            "provider_id": "replicate",
-                            "provider_name": replicate.provider_name,
-                            "model_id": model_slug,
-                            "model_name": model_slug.split("/")[-1],
-                            "auto_selected": False,
-                        },
-                    )
-                    yield _sse_event(
-                        "artifact_start",
-                        {
-                            "project_type": "image",
-                            "stage": f"Generating {image_intent.dimensions} image...",
-                            "aspect_ratio": image_intent.aspect_ratio,
-                            "dimensions": image_intent.dimensions,
-                        },
-                    )
-                    assistant_msg, artifact_out, provider_name, model_id, credits_charged, latency_ms = (
-                        await self._run_image_generation_turn(db, conv, image_intent, client_id, user)
-                    )
-                    artifact_dict = artifact_out.model_dump(mode="json")
-                    yield _sse_event("delta", {"text": assistant_msg.content})
-                    yield _sse_event("artifact_ready", artifact_dict)
-                    yield _sse_event(
-                        "done",
-                        {
-                            "conversation_id": conv.id,
-                            "message_id": assistant_msg.id,
-                            "provider_id": "replicate",
-                            "provider_name": provider_name,
-                            "model_id": model_id,
-                            "model_name": model_id.split("/")[-1],
-                            "usage": UsageMetadata().model_dump(),
-                            "credits_charged": credits_charged,
-                            "latency_ms": latency_ms,
-                            "artifact": artifact_dict,
-                        },
-                    )
-                    return
-                # Fall back to free Atomic Media image generator (charges 150 credits)
-                req = req.model_copy(update={"provider_id": "atomic-media", "model_id": "atomic-image-sana"})
+                use_replicate = isinstance(replicate, ReplicateAdapter) and replicate.is_configured()
+                model_slug = (
+                    replicate.settings.replicate_image_model or "black-forest-labs/flux-schnell"
+                ).strip() if use_replicate else "atomic-image-sana"
+                meta_prov_id = "replicate" if use_replicate else "atomic-media"
+                meta_prov_name = replicate.provider_name if use_replicate else "Atomic Media"
+
+                yield _sse_event(
+                    "meta",
+                    {
+                        "conversation_id": conv.id,
+                        "conversation_title": conv.title,
+                        "user_message_id": user_msg.id if user_msg else None,
+                        "provider_id": meta_prov_id,
+                        "provider_name": meta_prov_name,
+                        "model_id": model_slug,
+                        "model_name": model_slug.split("/")[-1],
+                        "auto_selected": False,
+                    },
+                )
+                yield _sse_event(
+                    "artifact_start",
+                    {
+                        "project_type": "image",
+                        "stage": f"Generating {image_intent.dimensions} image...",
+                        "aspect_ratio": image_intent.aspect_ratio,
+                        "dimensions": image_intent.dimensions,
+                    },
+                )
+                assistant_msg, artifact_out, provider_name, model_id, credits_charged, latency_ms = (
+                    await self._run_image_generation_turn(db, conv, image_intent, client_id, user)
+                )
+                artifact_dict = artifact_out.model_dump(mode="json")
+                yield _sse_event("delta", {"text": assistant_msg.content})
+                yield _sse_event("artifact_ready", artifact_dict)
+                yield _sse_event(
+                    "done",
+                    {
+                        "conversation_id": conv.id,
+                        "message_id": assistant_msg.id,
+                        "provider_id": assistant_msg.provider_id,
+                        "provider_name": provider_name,
+                        "model_id": model_id,
+                        "model_name": model_id.split("/")[-1],
+                        "usage": UsageMetadata().model_dump(),
+                        "credits_charged": credits_charged,
+                        "latency_ms": latency_ms,
+                        "artifact": artifact_dict,
+                    },
+                )
+                return
 
             existing_artifact = get_latest_conversation_artifact(db, conv.id)
             artifact_intent = (
@@ -880,16 +943,61 @@ class ChatService:
         is_media = target.model.capabilities.image_generation or target.model.capabilities.video_generation
         if is_media:
             try:
+                title_clean = _derive_title(latest_user_text)
                 if target.model.capabilities.image_generation:
                     yield _sse_event("delta", {"text": "Generating image with **Atomic Image (Sana)**..."})
                     mime_type, data_url = await target.adapter.generate_image(latest_user_text)
                     final_content = f"Generated image for: **{latest_user_text}**"
                     attachments_out = [{"name": "generated-image.jpg", "mime_type": mime_type, "data_url": data_url}]
+                    artifact_data = {
+                        "title": title_clean,
+                        "description": "1024 × 1024 · atomic-image-sana",
+                        "project_type": "image",
+                        "runtime_type": "image",
+                        "entry_file": "image.json",
+                        "files": [
+                            {
+                                "path": "image.json",
+                                "language": "json",
+                                "content": json.dumps(
+                                    {
+                                        "src": data_url,
+                                        "aspect_ratio": "1:1",
+                                        "dimensions": "1024 × 1024",
+                                        "model": "atomic-image-sana",
+                                        "prompt": latest_user_text,
+                                    },
+                                    ensure_ascii=False,
+                                ),
+                            }
+                        ],
+                    }
                 else:
                     yield _sse_event("delta", {"text": "Generating video with **Atomic Video (LTX)**..."})
                     mime_type, data_url = await target.adapter.generate_video(latest_user_text)
                     final_content = f"Generated video for: **{latest_user_text}**"
                     attachments_out = [{"name": "generated-video.mp4", "mime_type": mime_type, "data_url": data_url}]
+                    artifact_data = {
+                        "title": title_clean,
+                        "description": "Video · atomic-video-ltx",
+                        "project_type": "video",
+                        "runtime_type": "video",
+                        "entry_file": "video.json",
+                        "files": [
+                            {
+                                "path": "video.json",
+                                "language": "json",
+                                "content": json.dumps(
+                                    {
+                                        "src": data_url,
+                                        "model": "atomic-video-ltx",
+                                        "prompt": latest_user_text,
+                                    },
+                                    ensure_ascii=False,
+                                ),
+                            }
+                        ],
+                    }
 
                 latency_ms = int((time.monotonic() - started) * 1000)
                 media_usage = UsageMetadata(
@@ -908,6 +1016,15 @@ class ChatService:
                     credits_charged=credits_charged,
                     attachments=attachments_out,
                 )
+                saved_artifact = save_artifact(
+                    db,
+                    conversation_id=conv.id,
+                    message_id=assistant_msg.id,
+                    artifact_data=artifact_data,
+                )
+                artifact_out = ArtifactOut.model_validate(saved_artifact)
+                artifact_dict = artifact_out.model_dump(mode="json")
+                yield _sse_event("artifact_ready", artifact_dict)
                 yield _sse_event(
                     "done",
                     {
@@ -920,7 +1037,7 @@ class ChatService:
                         "usage": media_usage.model_dump(),
                         "credits_charged": credits_charged,
                         "latency_ms": latency_ms,
-                        "artifact": None,
+                        "artifact": artifact_dict,
                     },
                 )
             except AppError as exc:

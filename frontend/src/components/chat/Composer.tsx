@@ -234,7 +234,7 @@ export function Composer({
                   setMediaMode((prev) => (prev === "image" ? "none" : "image"));
                   textareaRef.current?.focus();
                 }}
-                title="Generate image with Replicate"
+                title="Generate image with AI (Free)"
                 aria-label="Generate image"
                 className={cn(
                   "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50",
@@ -254,7 +254,7 @@ export function Composer({
                   setMediaMode((prev) => (prev === "video" ? "none" : "video"));
                   textareaRef.current?.focus();
                 }}
-                title="Generate video with Replicate"
+                title="Generate video with AI (Free)"
                 aria-label="Generate video"
                 className={cn(
                   "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50",

@@ -111,3 +111,63 @@ def test_image_and_video_generation_deduct_credits_and_persist_attachments(api_c
     me = api_client.get("/api/auth/me", headers=headers).json()
     assert me["credits_used_today"] == 450
     assert me["credits_remaining_today"] == 5000 - 450
+
+
+def test_image_and_video_intent_falls_back_to_atomic_media_without_replicate(api_client, db_session):
+    from app.db.models import UserAccount
+
+    fake_jpg = b"\xff\xd8\xff\xe0MOCKJPEG"
+    fake_mp4 = b"\x00\x00\x00\x18ftypmp42MOCKMP4"
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "image.pollinations.ai" in url:
+            return httpx.Response(200, content=fake_jpg, headers={"content-type": "image/jpeg"})
+        if url.endswith("/gradio_api/call/text_to_video"):
+            return httpx.Response(200, json={"event_id": "evt-fallback"})
+        if url.endswith("/gradio_api/call/text_to_video/evt-fallback"):
+            sse = (
+                "event: complete\n"
+                'data: [{"video": {"url": "https://lightricks-ltx-video-distilled.hf.space/gradio_api/file=/tmp/out.mp4"}}]\n\n'
+            )
+            return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+        if "file=/tmp/out.mp4" in url:
+            return httpx.Response(200, content=fake_mp4, headers={"content-type": "video/mp4"})
+        return httpx.Response(404)
+
+    registry = api_client.app.state.registry
+    mock_adapter = AtomicMediaAdapter(api_client.app.state.settings, client=make_mock_client(mock_handler))
+    registry.adapters["atomic-media"] = mock_adapter
+
+    headers = {"X-Client-Id": "fallback-test-user"}
+    api_client.get("/api/auth/me", headers=headers)
+    user = db_session.get(UserAccount, "fallback-test-user")
+    user.auth_provider = "google"
+    user.email = "fallbackuser@example.com"
+    db_session.commit()
+
+    # User clicks [image] button or sends "[image] neon cyberpunk city"
+    res = api_client.post(
+        "/api/chat/completions",
+        json={
+            "prompt": "[image] neon cyberpunk city",
+            "stream": True,
+        },
+        headers=headers,
+    )
+    assert res.status_code == 200
+    assert "artifact_ready" in res.text
+    assert "atomic-image-sana" in res.text
+
+    # User sends "[video] drone flight over mountains"
+    res_vid = api_client.post(
+        "/api/chat/completions",
+        json={
+            "prompt": "[video] drone flight over mountains",
+            "stream": True,
+        },
+        headers=headers,
+    )
+    assert res_vid.status_code == 200
+    assert "artifact_ready" in res_vid.text
+    assert "atomic-video-ltx" in res_vid.text
