@@ -174,10 +174,10 @@ export function SettingsView() {
               </p>
               <div className="flex flex-wrap gap-2">
                 <input
-                  type="text"
+                  type="password"
                   value={accessCode}
                   onChange={(e) => setAccessCode(e.target.value)}
-                  placeholder="Enter admin code (e.g. atomic141112)"
+                  placeholder="Enter access code..."
                   className="flex-1 min-w-[200px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
                 />
                 <Button
