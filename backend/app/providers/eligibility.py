@@ -180,13 +180,13 @@ def assign_model_credit_metadata(model: NormalizedModel) -> NormalizedModel:
 
     if model.capabilities.video_generation:
         model.credit_multiplier = 1.0
-        model.credit_cost = 300
+        model.credit_cost = 1000
         model.recommended_task = "video_generation"
         return model
 
     if model.capabilities.image_generation:
         model.credit_multiplier = 1.0
-        model.credit_cost = 150
+        model.credit_cost = 500
         model.recommended_task = "image_generation"
         return model
 

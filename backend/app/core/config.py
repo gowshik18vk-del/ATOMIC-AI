@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     default_daily_credits: int = Field(default=5000, ge=100)
     referral_daily_credits: int = Field(default=10000, ge=100)
     owner_referral_code: str = "ATOMIC AI"
-    owner_unlimited_code: str = "ATOMIC14"
+    owner_unlimited_code: str = "ATOMIC141112"
 
     # Zero-cost gateway usage caps
     daily_request_limit: int = Field(default=500, ge=1)

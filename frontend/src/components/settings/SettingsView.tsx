@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Download, Monitor, Moon, Sun, Trash2 } from "lucide-react";
+import { Download, KeyRound, Monitor, Moon, Sun, Trash2 } from "lucide-react";
 import { useConversations, useDeleteConversation } from "../../hooks/useConversations";
 import { useModels } from "../../hooks/useModels";
-import { usePreferences, useUpdatePreferences } from "../../hooks/useAppQueries";
+import { useApplyReferral, useAuthStatus, usePreferences, useUpdatePreferences } from "../../hooks/useAppQueries";
 import { apiClient } from "../../lib/api-client";
 import { useAppStore } from "../../store/useAppStore";
 import { Badge } from "../ui/Badge";
@@ -12,15 +12,19 @@ import { Button } from "../ui/Button";
 export function SettingsView() {
   const qc = useQueryClient();
   const { data: prefs } = usePreferences();
+  const { data: auth } = useAuthStatus();
   const { data: catalogue } = useModels();
   const { data: conversations = [] } = useConversations();
   const updatePrefs = useUpdatePreferences();
+  const applyReferral = useApplyReferral();
   const deleteConversation = useDeleteConversation();
-  const { setTheme, setAuthModalOpen } = useAppStore();
+  const { setTheme } = useAppStore();
   const isGuest = false;
 
   const [tab, setTab] = useState<"general" | "appearance" | "models" | "data">("general");
   const [instructions, setInstructions] = useState<string | null>(null);
+  const [accessCode, setAccessCode] = useState("");
+  const [codeFeedback, setCodeFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const effectiveInstructions = instructions ?? prefs?.custom_instructions ?? "";
 
@@ -150,6 +154,66 @@ export function SettingsView() {
                 </div>
               </div>
             </div>
+
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-[var(--accent)]" />
+                  <h2 className="text-sm font-semibold">Admin & Unlimited Credits</h2>
+                </div>
+                {auth?.is_unlimited ? (
+                  <Badge variant="success">Admin · Unlimited Credits Active</Badge>
+                ) : (
+                  <Badge variant="neutral">
+                    {(auth?.credits_remaining_today ?? 5000).toLocaleString()} / {(auth?.daily_credit_limit ?? 5000).toLocaleString()} cr
+                  </Badge>
+                )}
+              </div>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Enter your Admin access code to unlock unlimited daily credits for image, video, and AI models.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={accessCode}
+                  onChange={(e) => setAccessCode(e.target.value)}
+                  placeholder="Enter admin code (e.g. atomic141112)"
+                  className="flex-1 min-w-[200px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+                />
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!accessCode.trim() || applyReferral.isPending}
+                  onClick={() => {
+                    setCodeFeedback(null);
+                    applyReferral.mutate(accessCode.trim(), {
+                      onSuccess: (updated) => {
+                        setCodeFeedback({
+                          ok: true,
+                          msg: updated.is_unlimited
+                            ? "Unlimited Admin Credits activated!"
+                            : `Credit limit upgraded to ${updated.daily_credit_limit.toLocaleString()}/day.`,
+                        });
+                        setAccessCode("");
+                      },
+                      onError: (err) => {
+                        setCodeFeedback({
+                          ok: false,
+                          msg: err instanceof Error ? err.message : "Invalid access code.",
+                        });
+                      },
+                    });
+                  }}
+                >
+                  {applyReferral.isPending ? "Activating..." : "Activate Code"}
+                </Button>
+              </div>
+              {codeFeedback && (
+                <p className={`text-xs ${codeFeedback.ok ? "text-emerald-500" : "text-[var(--danger)]"}`}>
+                  {codeFeedback.msg}
+                </p>
+              )}
+            </div>
           </div>
         )}
 
@@ -229,15 +293,6 @@ export function SettingsView() {
               <Badge variant="success">
                 {catalogue?.total_free_models ?? 0} verified working free models available
               </Badge>
-              {isGuest && (
-                <button
-                  type="button"
-                  onClick={() => setAuthModalOpen(true)}
-                  className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
-                >
-                  Sign in to unlock all models
-                </button>
-              )}
             </div>
           </div>
         )}

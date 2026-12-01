@@ -98,9 +98,9 @@ class AtomicMediaAdapter(ProviderAdapter):
                 eligibility_reason="Verified zero-cost public FLUX.1 image generation endpoint.",
                 availability_status=AvailabilityStatus.AVAILABLE,
                 supported_parameters=[],
-                credit_cost=150,
+                credit_cost=500,
                 credit_multiplier=1.0,
-                recommended_task="Image Generation · 150 cr",
+                recommended_task="Image Generation · 500 cr",
                 last_verified_at=now,
             )
         if mid == "atomic-image-sana":
@@ -126,9 +126,9 @@ class AtomicMediaAdapter(ProviderAdapter):
                 eligibility_reason="Verified zero-cost public Sana image generation endpoint.",
                 availability_status=AvailabilityStatus.AVAILABLE,
                 supported_parameters=[],
-                credit_cost=150,
+                credit_cost=500,
                 credit_multiplier=1.0,
-                recommended_task="Image Generation · 150 cr",
+                recommended_task="Image Generation · 500 cr",
                 last_verified_at=now,
             )
         if mid == "atomic-image-turbo":
@@ -154,9 +154,9 @@ class AtomicMediaAdapter(ProviderAdapter):
                 eligibility_reason="Verified zero-cost public Turbo image generation endpoint.",
                 availability_status=AvailabilityStatus.AVAILABLE,
                 supported_parameters=[],
-                credit_cost=150,
+                credit_cost=500,
                 credit_multiplier=1.0,
-                recommended_task="Image Generation · 150 cr",
+                recommended_task="Image Generation · 500 cr",
                 last_verified_at=now,
             )
         if mid == "atomic-video-ltx":
@@ -182,9 +182,9 @@ class AtomicMediaAdapter(ProviderAdapter):
                 eligibility_reason="Verified zero-cost public video generation endpoint.",
                 availability_status=AvailabilityStatus.AVAILABLE,
                 supported_parameters=[],
-                credit_cost=300,
+                credit_cost=1000,
                 credit_multiplier=1.0,
-                recommended_task="Video Generation · 300 cr",
+                recommended_task="Video Generation · 1000 cr",
                 last_verified_at=now,
             )
         return None

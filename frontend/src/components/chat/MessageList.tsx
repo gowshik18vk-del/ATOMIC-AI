@@ -151,6 +151,7 @@ export function MessageList({
                 <MarkdownRenderer content={msg.content} />
 
                 {msg.attachments &&
+                  !(msg.artifact && (msg.artifact.project_type === "image" || msg.artifact.project_type === "video")) &&
                   msg.attachments.some(
                     (a) =>
                       a.data_url &&

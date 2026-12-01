@@ -21,14 +21,14 @@ def test_atomic_media_models_have_free_pricing_and_credit_costs(test_settings):
     assert img_m.free_tier_eligible is True
     assert img_m.input_price == 0.0
     assert img_m.output_price == 0.0
-    assert img_m.credit_cost == 150
+    assert img_m.credit_cost == 500
     assert img_m.capabilities.image_generation is True
 
     vid_m = by_id["atomic-video-ltx"]
     assert vid_m.free_tier_eligible is True
     assert vid_m.input_price == 0.0
     assert vid_m.output_price == 0.0
-    assert vid_m.credit_cost == 300
+    assert vid_m.credit_cost == 1000
     assert vid_m.capabilities.video_generation is True
 
 
@@ -66,7 +66,7 @@ def test_image_and_video_generation_deduct_credits_and_persist_attachments(api_c
     user.email = "mediauser@example.com"
     db_session.commit()
 
-    # 1. Generate Image (150 credits)
+    # 1. Generate Image (500 credits)
     img_res = api_client.post(
         "/api/chat/completions",
         json={
@@ -78,7 +78,7 @@ def test_image_and_video_generation_deduct_credits_and_persist_attachments(api_c
         headers=headers,
     )
     assert img_res.status_code == 200
-    assert "credits_charged\": 150" in img_res.text
+    assert "credits_charged\": 500" in img_res.text
 
     # Extract conv_id
     conv_id = None
@@ -89,12 +89,14 @@ def test_image_and_video_generation_deduct_credits_and_persist_attachments(api_c
 
     conv_data = api_client.get(f"/api/conversations/{conv_id}", headers=headers).json()
     last_msg = conv_data["messages"][-1]
-    assert last_msg["attachments"] is not None
-    assert last_msg["attachments"][0]["mime_type"] == "image/jpeg"
-    assert last_msg["attachments"][0]["data_url"].startswith("data:image/jpeg;base64,")
-    assert base64.b64decode(last_msg["attachments"][0]["data_url"].split(",")[1]) == fake_jpg
+    assert last_msg["attachments"] is None or len(last_msg["attachments"]) == 0
+    assert last_msg["artifact"] is not None
+    assert last_msg["artifact"]["project_type"] == "image"
+    img_payload = json.loads(last_msg["artifact"]["files"][0]["content"])
+    assert img_payload["src"].startswith("data:image/jpeg;base64,")
+    assert base64.b64decode(img_payload["src"].split(",")[1]) == fake_jpg
 
-    # 2. Generate Video (300 credits)
+    # 2. Generate Video (1000 credits)
     vid_res = api_client.post(
         "/api/chat/completions",
         json={
@@ -106,12 +108,34 @@ def test_image_and_video_generation_deduct_credits_and_persist_attachments(api_c
         headers=headers,
     )
     assert vid_res.status_code == 200
-    assert "credits_charged\": 300" in vid_res.text
+    assert "credits_charged\": 1000" in vid_res.text
 
-    # Check total credits used = 450
+    # Check total credits used = 1500
     me = api_client.get("/api/auth/me", headers=headers).json()
-    assert me["credits_used_today"] == 450
-    assert me["credits_remaining_today"] == 5000 - 450
+    assert me["credits_used_today"] == 1500
+    assert me["credits_remaining_today"] == 5000 - 1500
+
+    # 3. Admin code atomic141112 unlocks unlimited credits (0 credits charged)
+    admin_res = api_client.post(
+        "/api/auth/referral",
+        json={"code": "atomic141112"},
+        headers=headers,
+    )
+    assert admin_res.status_code == 200
+    assert admin_res.json()["is_unlimited"] is True
+
+    img_unlim = api_client.post(
+        "/api/chat/completions",
+        json={
+            "provider_id": "atomic-media",
+            "model_id": "atomic-image-flux",
+            "prompt": "A golden phoenix",
+            "stream": True,
+        },
+        headers=headers,
+    )
+    assert img_unlim.status_code == 200
+    assert "credits_charged\": 0" in img_unlim.text
 
 
 def test_image_and_video_intent_falls_back_to_atomic_media_without_replicate(api_client, db_session):

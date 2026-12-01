@@ -29,8 +29,8 @@ const TASK_LABELS: Record<string, string> = {
   coding: "Coding · 2x",
   deep_research: "Deep Research",
   speed: "Speed",
-  image_generation: "Image · 150 cr",
-  video_generation: "Video · 300 cr",
+  image_generation: "Image · 500 cr",
+  video_generation: "Video · 1000 cr",
 };
 
 type ModelCategory = "Flagship" | "Image & Video" | "Coding & Reasoning" | "Fast & Lite" | "General & Multimodal";

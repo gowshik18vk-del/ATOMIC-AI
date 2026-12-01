@@ -351,7 +351,7 @@ class ChatService:
     ) -> tuple[Message, ArtifactOut, str, str, int, int]:
         self.router.quota_guard.check_allowance(db, user=user)
         is_unlim = bool(user and (user.is_unlimited or user.is_owner))
-        credits_charged = 0 if is_unlim else 120
+        credits_charged = 0 if is_unlim else 500
         if user is not None:
             self.router.quota_guard.check_user_credits(db, user, credits_charged)
 
@@ -400,15 +400,6 @@ class ChatService:
         latency_ms = int((time.monotonic() - started) * 1000)
 
         content_text = f"Generated {dimensions} ({aspect_ratio}) image."
-        mime_type = "image/jpeg"
-        if img_src.startswith("data:image/png"):
-            mime_type = "image/png"
-        elif img_src.startswith("data:image/webp"):
-            mime_type = "image/webp"
-
-        attachments_out = [
-            {"name": "generated-image.jpg", "mime_type": mime_type, "data_url": img_src}
-        ]
 
         assistant_msg = Message(
             conversation_id=conv.id,
@@ -417,7 +408,6 @@ class ChatService:
             model_id=model_id,
             provider_id=provider_id,
             token_usage=UsageMetadata().model_dump(),
-            attachments=attachments_out,
         )
         conv.updated_at = datetime.now(timezone.utc)
         db.add(assistant_msg)
@@ -479,7 +469,7 @@ class ChatService:
     ) -> tuple[Message, ArtifactOut, str, str, int, int]:
         self.router.quota_guard.check_allowance(db, user=user)
         is_unlim = bool(user and (user.is_unlimited or user.is_owner))
-        credits_charged = 0 if is_unlim else 250
+        credits_charged = 0 if is_unlim else 1000
         if user is not None:
             self.router.quota_guard.check_user_credits(db, user, credits_charged)
 
@@ -518,9 +508,6 @@ class ChatService:
         latency_ms = int((time.monotonic() - started) * 1000)
 
         content_text = f"Generated video with {model_id}."
-        attachments_out = [
-            {"name": "generated-video.mp4", "mime_type": "video/mp4", "data_url": vid_src}
-        ]
 
         assistant_msg = Message(
             conversation_id=conv.id,
@@ -529,7 +516,6 @@ class ChatService:
             model_id=model_id,
             provider_id=provider_id,
             token_usage=UsageMetadata().model_dump(),
-            attachments=attachments_out,
         )
         conv.updated_at = datetime.now(timezone.utc)
         db.add(assistant_msg)
@@ -917,15 +903,27 @@ class ChatService:
         is_media = target.model.capabilities.image_generation or target.model.capabilities.video_generation
         if is_media:
             try:
-                title_clean = _derive_title(latest_user_text)
+                clean_prompt = latest_user_text.strip()
+                for prefix in ("[image]", "[video]", "/image", "/video"):
+                    if clean_prompt.lower().startswith(prefix):
+                        clean_prompt = clean_prompt[len(prefix):].strip()
+                        break
+                title_clean = _derive_title(clean_prompt or latest_user_text)
                 if target.model.capabilities.image_generation:
-                    yield _sse_event("delta", {"text": "Generating image with **Atomic Image (Sana)**..."})
-                    mime_type, data_url = await target.adapter.generate_image(latest_user_text)
-                    final_content = f"Generated image for: **{latest_user_text}**"
-                    attachments_out = [{"name": "generated-image.jpg", "mime_type": mime_type, "data_url": data_url}]
+                    yield _sse_event(
+                        "artifact_start",
+                        {
+                            "project_type": "image",
+                            "stage": f"Generating 1024 × 1024 image with {target.model.model_name}...",
+                            "aspect_ratio": "1:1",
+                            "dimensions": "1024 × 1024",
+                        },
+                    )
+                    mime_type, data_url = await target.adapter.generate_image(clean_prompt, model_id=target.model.model_id)
+                    final_content = f"Generated image with **{target.model.model_name}** for: **{clean_prompt}**"
                     artifact_data = {
                         "title": title_clean,
-                        "description": "1024 × 1024 · atomic-image-sana",
+                        "description": f"1024 × 1024 · {target.model.model_id}",
                         "project_type": "image",
                         "runtime_type": "image",
                         "entry_file": "image.json",
@@ -938,8 +936,8 @@ class ChatService:
                                         "src": data_url,
                                         "aspect_ratio": "1:1",
                                         "dimensions": "1024 × 1024",
-                                        "model": "atomic-image-sana",
-                                        "prompt": latest_user_text,
+                                        "model": target.model.model_id,
+                                        "prompt": clean_prompt,
                                     },
                                     ensure_ascii=False,
                                 ),
@@ -947,13 +945,18 @@ class ChatService:
                         ],
                     }
                 else:
-                    yield _sse_event("delta", {"text": "Generating video with **Atomic Video (LTX)**..."})
-                    mime_type, data_url = await target.adapter.generate_video(latest_user_text)
-                    final_content = f"Generated video for: **{latest_user_text}**"
-                    attachments_out = [{"name": "generated-video.mp4", "mime_type": mime_type, "data_url": data_url}]
+                    yield _sse_event(
+                        "artifact_start",
+                        {
+                            "project_type": "video",
+                            "stage": f"Generating video with {target.model.model_name}...",
+                        },
+                    )
+                    mime_type, data_url = await target.adapter.generate_video(clean_prompt)
+                    final_content = f"Generated video with **{target.model.model_name}** for: **{clean_prompt}**"
                     artifact_data = {
                         "title": title_clean,
-                        "description": "Video · atomic-video-ltx",
+                        "description": f"Video · {target.model.model_id}",
                         "project_type": "video",
                         "runtime_type": "video",
                         "entry_file": "video.json",
@@ -964,8 +967,8 @@ class ChatService:
                                 "content": json.dumps(
                                     {
                                         "src": data_url,
-                                        "model": "atomic-video-ltx",
-                                        "prompt": latest_user_text,
+                                        "model": target.model.model_id,
+                                        "prompt": clean_prompt,
                                     },
                                     ensure_ascii=False,
                                 ),
@@ -975,9 +978,9 @@ class ChatService:
 
                 latency_ms = int((time.monotonic() - started) * 1000)
                 media_usage = UsageMetadata(
-                    prompt_tokens=len(latest_user_text.split()),
+                    prompt_tokens=len(clean_prompt.split()),
                     completion_tokens=1,
-                    total_tokens=len(latest_user_text.split()) + 1,
+                    total_tokens=len(clean_prompt.split()) + 1,
                 )
                 assistant_msg = self._persist_assistant_message_and_usage(
                     db,
@@ -988,7 +991,7 @@ class ChatService:
                     latency_ms,
                     client_id,
                     credits_charged=credits_charged,
-                    attachments=attachments_out,
+                    attachments=None,
                 )
                 saved_artifact = save_artifact(
                     db,

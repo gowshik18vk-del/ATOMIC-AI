@@ -50,27 +50,13 @@ export function ChatWorkspace() {
   useEffect(() => {
     if (!conversationId && prefs?.default_model && selectedModel.model_id === "auto") {
       if (prefs.default_model !== "auto") {
-        if (auth?.auth_provider === "guest" && prefs.default_model !== "gemini-3-flash-preview") {
-          return;
-        }
         setSelectedModel({
           provider_id: prefs.default_provider || "auto",
           model_id: prefs.default_model,
         });
       }
     }
-  }, [conversationId, prefs, auth?.auth_provider, selectedModel.model_id, setSelectedModel]);
-
-  // Restrict guest users to Auto / Atomic AI until signed in
-  useEffect(() => {
-    if (
-      auth?.auth_provider === "guest" &&
-      selectedModel.model_id !== "auto" &&
-      selectedModel.model_id !== "gemini-3-flash-preview"
-    ) {
-      setSelectedModel({ provider_id: "auto", model_id: "auto" });
-    }
-  }, [auth?.auth_provider, selectedModel.model_id, setSelectedModel]);
+  }, [conversationId, prefs, selectedModel.model_id, setSelectedModel]);
 
   // Sync conversation's saved model when opening an existing thread
   useEffect(() => {

@@ -369,10 +369,10 @@ def apply_referral_code(
             status_code=status.HTTP_400_BAD_REQUEST,
         )
 
-    unlimited_code = " ".join((settings.owner_unlimited_code or "ATOMIC14").strip().upper().split())
+    unlimited_code = " ".join((settings.owner_unlimited_code or "ATOMIC141112").strip().upper().split())
     ten_k_code = "ATOMIC AI"
 
-    if code in {"ATOMIC14", unlimited_code}:
+    if code in {"ATOMIC141112", "ATOMIC14", unlimited_code}:
         user.is_unlimited = True
         user.is_owner = True
         user.referred_by_code = code
