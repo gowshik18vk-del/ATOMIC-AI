@@ -886,17 +886,24 @@ class ChatService:
                 if artifact_intent.project_type == "application"
                 else "website"
             )
+            start_stage = (
+                "Understanding game requirements..."
+                if artifact_intent.project_type == "game"
+                else f"Planning {type_noun} structure..."
+            )
             yield _sse_event(
                 "artifact_start",
                 {
                     "project_type": artifact_intent.project_type,
-                    "stage": f"Designing your {type_noun}...",
+                    "status": "planning",
+                    "stage": start_stage,
                 },
             )
 
         started = time.monotonic()
         accumulated: list[str] = []
         final_usage = UsageMetadata()
+        stage_designing_sent = False
         stage_generating_sent = False
         stage_packaging_sent = False
 
@@ -1038,15 +1045,34 @@ class ChatService:
                     if artifact_intent:
                         joined_so_far = "".join(accumulated)
                         lower_so_far = joined_so_far.lower()
+                        is_game = artifact_intent.project_type == "game"
+                        if not stage_designing_sent and len(joined_so_far) > 20:
+                            stage_designing_sent = True
+                            yield _sse_event(
+                                "artifact_stage",
+                                {
+                                    "status": "designing",
+                                    "stage": "Designing the game..." if is_game else "Designing the interface...",
+                                },
+                            )
                         if not stage_generating_sent and (
                             "<atomic_artifact>" in lower_so_far
                             or "<!doctype" in lower_so_far
                             or "```html" in lower_so_far
+                            or "<style" in lower_so_far
+                            or "<canvas" in lower_so_far
                         ):
                             stage_generating_sent = True
                             yield _sse_event(
                                 "artifact_stage",
-                                {"stage": "Generating interactive HTML, CSS & JavaScript..."},
+                                {
+                                    "status": "generating",
+                                    "stage": (
+                                        "Implementing gameplay & assets..."
+                                        if is_game
+                                        else "Writing HTML, CSS & JavaScript..."
+                                    ),
+                                },
                             )
                         if not stage_packaging_sent and (
                             "</atomic_artifact>" in lower_so_far
@@ -1055,7 +1081,10 @@ class ChatService:
                             stage_packaging_sent = True
                             yield _sse_event(
                                 "artifact_stage",
-                                {"stage": "Validating & packaging live preview..."},
+                                {
+                                    "status": "testing",
+                                    "stage": "Testing the game..." if is_game else "Testing the result...",
+                                },
                             )
                     else:
                         yield _sse_event("delta", {"text": chunk.delta_text})
@@ -1074,17 +1103,17 @@ class ChatService:
                     default_project_type=artifact_intent.project_type,
                     fallback_title=conv.title,
                 )
-                assistant_msg = self._persist_assistant_message_and_usage(
-                    db,
-                    conv,
-                    target,
-                    clean_content,
-                    final_usage,
-                    latency_ms,
-                    client_id,
-                    credits_charged=credits_charged,
-                )
                 if artifact_data:
+                    assistant_msg = self._persist_assistant_message_and_usage(
+                        db,
+                        conv,
+                        target,
+                        clean_content,
+                        final_usage,
+                        latency_ms,
+                        client_id,
+                        credits_charged=credits_charged,
+                    )
                     saved_artifact = save_artifact(
                         db,
                         conversation_id=conv.id,
@@ -1093,10 +1122,34 @@ class ChatService:
                         parent_artifact=existing_artifact if artifact_intent.is_modification else None,
                     )
                     artifact_out_dict = ArtifactOut.model_validate(saved_artifact).model_dump(mode="json")
+                    yield _sse_event("delta", {"text": clean_content})
                     yield _sse_event("artifact_ready", artifact_out_dict)
                 else:
-                    # Fallback to normal text if model produced no HTML/artifact
-                    yield _sse_event("delta", {"text": clean_content})
+                    err_msg = (
+                        f"The model did not produce a valid {artifact_intent.project_type} preview. "
+                        "Click Retry to regenerate."
+                    )
+                    self._persist_assistant_message_and_usage(
+                        db,
+                        conv,
+                        target,
+                        clean_content or err_msg,
+                        final_usage,
+                        latency_ms,
+                        client_id,
+                        credits_charged=0,
+                        error_message=err_msg,
+                    )
+                    yield _sse_event(
+                        "error",
+                        {
+                            "code": "artifact_generation_failed",
+                            "message": err_msg,
+                            "provider_id": target.model.provider_id,
+                            "retryable": True,
+                        },
+                    )
+                    return
             else:
                 assistant_msg = self._persist_assistant_message_and_usage(
                     db,

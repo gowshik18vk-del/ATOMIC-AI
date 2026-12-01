@@ -285,3 +285,164 @@ async def test_replicate_video_generation(monkeypatch):
     assert result.video_src == "https://replicate.delivery/pbxt/test-video.mp4"
     assert result.model_id == "minimax/video-01"
     assert result.prompt == "cyberpunk neon street"
+
+
+def test_parse_artifact_handles_separate_html_css_js_and_unclosed_tags():
+    # Separate fences
+    multi_fence = (
+        "Here is your website.\n"
+        "```html\n<div id='app'><h1>Hello Site</h1></div>\n```\n"
+        "```css\nbody { background: #111; color: #fff; }\n```\n"
+        "```javascript\nconsole.log('ready');\n```"
+    )
+    msg, parsed = parse_artifact_response(multi_fence, default_project_type="website", fallback_title="Basic Website")
+    assert parsed is not None
+    assert len(parsed["files"]) == 3
+    assert parsed["files"][0]["path"] == "index.html"
+    assert parsed["files"][1]["path"] == "styles.css"
+    assert parsed["files"][2]["path"] == "script.js"
+
+    # Unclosed <atomic_artifact> or truncated HTML
+    truncated = (
+        "Building your game!\n"
+        "<atomic_artifact>\n"
+        '{"title":"Platformer","project_type":"game","entry_file":"index.html","files":[{"path":"index.html","language":"html","content":"<!DOCTYPE html><html><body><canvas id=\\"g\\"></canvas></body></html>"}]}'
+    )
+    msg2, parsed2 = parse_artifact_response(truncated, default_project_type="game", fallback_title="Game")
+    assert parsed2 is not None
+    assert parsed2["project_type"] == "game"
+    assert parsed2["title"] == "Platformer"
+
+
+def test_artifact_lifecycle_stages_persistence_and_failure_retry(api_client):
+    import json
+    from datetime import datetime, timezone
+    import httpx
+    from tests.conftest import make_mock_client
+    from app.schemas.models import (
+        AvailabilityStatus,
+        FreeEligibilityStatus,
+        ModelCapabilities,
+        NormalizedModel,
+    )
+
+    registry = api_client.app.state.registry
+    now = datetime.now(timezone.utc)
+    mock_model = NormalizedModel(
+        model_id="gemini-3-flash-preview",
+        model_name="Atomic AI",
+        provider_id="gemini",
+        provider_name="Google Gemini",
+        input_price=0.0,
+        output_price=0.0,
+        capabilities=ModelCapabilities(text_generation=True, streaming=True),
+        free_tier_eligible=True,
+        eligibility_status=FreeEligibilityStatus.VERIFIED_FREE,
+        availability_status=AvailabilityStatus.AVAILABLE,
+        credit_cost=0,
+        credit_multiplier=0.0,
+        last_verified_at=now,
+    )
+    registry._states["gemini"].connection_status = "connected"
+    registry._states["gemini"].discovered_models = [mock_model]
+    registry._states["gemini"].verified_free_models = [mock_model]
+    registry._last_refreshed_at = now
+    registry._last_refresh_monotonic = 10**12
+
+    # 1. Website generation emits planning/designing/generating/testing + artifact_ready + persists
+    website_sse = (
+        'data: {"candidates":[{"content":{"parts":[{"text":"Here is your website.\\n<atomic_artifact>{\\"assistant_message\\":\\"Website ready!\\",\\"title\\":\\"Basic Website\\",\\"project_type\\":\\"website\\",\\"entry_file\\":\\"index.html\\",\\"files\\":[{\\"path\\":\\"index.html\\",\\"language\\":\\"html\\",\\"content\\":\\"<!DOCTYPE html><html><head><title>Basic Website</title></head><body><h1>Welcome</h1></body></html>\\"}]}</atomic_artifact>"}]}}]}\n\n'
+    )
+    registry.set_injected_client(
+        "gemini",
+        make_mock_client(
+            lambda _r: httpx.Response(
+                200,
+                content=website_sse.encode("utf-8"),
+                headers={"content-type": "text/event-stream"},
+            )
+        ),
+    )
+
+    res = api_client.post(
+        "/api/chat/completions",
+        json={
+            "provider_id": "gemini",
+            "model_id": "gemini-3-flash-preview",
+            "prompt": "Create a basic website",
+            "stream": True,
+        },
+        headers={"X-Client-Id": "lifecycle-user"},
+    )
+    assert res.status_code == 200
+    assert "event: artifact_start" in res.text
+    assert '"status": "planning"' in res.text
+    assert "event: artifact_stage" in res.text
+    assert "event: artifact_ready" in res.text
+    assert '"project_type": "website"' in res.text
+
+    conv_id = None
+    for line in res.text.splitlines():
+        if line.startswith("data:") and '"conversation_id"' in line:
+            conv_id = json.loads(line[5:].strip())["conversation_id"]
+            break
+    assert conv_id is not None
+
+    # 2. Follow-up message in same conversation preserves original website artifact
+    followup_sse = 'data: {"candidates":[{"content":{"parts":[{"text":"Sure, glad you like it!"}]}}]}\n\n'
+    registry.set_injected_client(
+        "gemini",
+        make_mock_client(
+            lambda _r: httpx.Response(
+                200,
+                content=followup_sse.encode("utf-8"),
+                headers={"content-type": "text/event-stream"},
+            )
+        ),
+    )
+    follow_res = api_client.post(
+        "/api/chat/completions",
+        json={
+            "conversation_id": conv_id,
+            "provider_id": "gemini",
+            "model_id": "gemini-3-flash-preview",
+            "prompt": "Explain what colors you used",
+            "stream": True,
+        },
+        headers={"X-Client-Id": "lifecycle-user"},
+    )
+    assert follow_res.status_code == 200
+
+    # Refresh conversation -> original website artifact is still attached to its message
+    conv_detail = api_client.get(f"/api/conversations/{conv_id}").json()
+    artifacts_in_conv = [m["artifact"] for m in conv_detail["messages"] if m.get("artifact")]
+    assert len(artifacts_in_conv) == 1
+    assert artifacts_in_conv[0]["title"] == "Basic Website"
+    assert artifacts_in_conv[0]["project_type"] == "website"
+
+    # 3. Invalid/non-HTML response on build request emits retryable error event
+    broken_sse = 'data: {"candidates":[{"content":{"parts":[{"text":"Sorry, I cannot build that right now."}]}}]}\n\n'
+    registry.set_injected_client(
+        "gemini",
+        make_mock_client(
+            lambda _r: httpx.Response(
+                200,
+                content=broken_sse.encode("utf-8"),
+                headers={"content-type": "text/event-stream"},
+            )
+        ),
+    )
+    fail_res = api_client.post(
+        "/api/chat/completions",
+        json={
+            "provider_id": "gemini",
+            "model_id": "gemini-3-flash-preview",
+            "prompt": "Create a 2D platformer game",
+            "stream": True,
+        },
+        headers={"X-Client-Id": "lifecycle-user"},
+    )
+    assert fail_res.status_code == 200
+    assert "event: error" in fail_res.text
+    assert '"code": "artifact_generation_failed"' in fail_res.text
+    assert '"retryable": true' in fail_res.text

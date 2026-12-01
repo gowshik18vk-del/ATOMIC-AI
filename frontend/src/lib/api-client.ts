@@ -193,14 +193,25 @@ export interface StreamDoneEvent {
   artifact?: ArtifactItem | null;
 }
 
+export type ArtifactLifecycleStatus =
+  | "queued"
+  | "planning"
+  | "designing"
+  | "generating"
+  | "testing"
+  | "completed"
+  | "failed";
+
 export interface StreamArtifactStartEvent {
-  project_type: "website" | "game" | "application" | "image";
+  project_type: "website" | "game" | "application" | "image" | "video";
+  status?: ArtifactLifecycleStatus;
   stage: string;
   aspect_ratio?: string;
   dimensions?: string;
 }
 
 export interface StreamArtifactStageEvent {
+  status?: ArtifactLifecycleStatus;
   stage: string;
 }
 

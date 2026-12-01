@@ -381,6 +381,21 @@ def build_artifact_system_instruction(
         "- Ensure every button, form, navigation link, animation, and game control actually works cleanly on both desktop and mobile."
     )
 
+    if intent.project_type == "game":
+        base += (
+            "\n\nGame Builder Requirements:\n"
+            "- Build an immediately PLAYABLE browser game using HTML5 <canvas> (2D or pseudo-3D/raycast/perspective projection) or interactive DOM + requestAnimationFrame.\n"
+            "- Include a clear Start / Play & Restart button, live score/level/health HUD, collision detection, and game-over/win state.\n"
+            "- Support BOTH keyboard controls (Arrow keys / WASD / Spacebar) AND on-screen mouse/touch controls so it is playable anywhere.\n"
+            "- Ensure the canvas auto-focuses or captures key presses cleanly inside an iframe (call window.focus() on click/start and preventDefault on Arrow/Space keys)."
+        )
+    elif intent.project_type == "website":
+        base += (
+            "\n\nWebsite Builder Requirements:\n"
+            "- Build a complete, polished, responsive multi-section website with clean typography, real layout structure, interactive navigation/tabs/forms, and working client-side interactions.\n"
+            "- Include realistic copy, structured sections (hero, features, content/pricing/cards, footer), and smooth interactive states."
+        )
+
     if intent.is_modification and existing_artifact and existing_artifact.files:
         entry = next(
             (f for f in existing_artifact.files if f.get("path") == existing_artifact.entry_file),
@@ -435,8 +450,8 @@ def parse_artifact_response(
     if not text:
         return "", None
 
-    # 1. Primary: <atomic_artifact>...</atomic_artifact>
-    tag_match = re.search(r"<atomic_artifact>\s*(.*?)\s*</atomic_artifact>", text, flags=re.DOTALL | re.IGNORECASE)
+    # 1. Primary: <atomic_artifact>...</atomic_artifact> (or unclosed <atomic_artifact> if truncated)
+    tag_match = re.search(r"<atomic_artifact>\s*(.*?)(?:</atomic_artifact>|$)", text, flags=re.DOTALL | re.IGNORECASE)
     if tag_match:
         pre_text = text[: tag_match.start()].strip()
         json_candidate = tag_match.group(1).strip()
@@ -460,14 +475,28 @@ def parse_artifact_response(
             )
             return _clean_conversational_message(msg, parsed["project_type"], parsed["title"]), parsed
 
-    # 3. Fallback: raw ```html ... ``` block
-    html_fence = re.search(r"```html\s*(.*?)\s*```", text, flags=re.DOTALL | re.IGNORECASE)
+    # 3. Fallback: raw ```html ... ``` block (plus optional ```css and ```js blocks)
+    html_fence = re.search(r"```html?\s*(.*?)(?:```|$)", text, flags=re.DOTALL | re.IGNORECASE)
     if html_fence:
         html_code = html_fence.group(1).strip()
         if html_code:
             pre_text = text[: html_fence.start()].strip()
             post_text = text[html_fence.end() :].strip()
             title = _extract_html_title(html_code) or fallback_title
+            files = [
+                {
+                    "path": "index.html",
+                    "language": "html",
+                    "content": _normalize_html_document(html_code, title),
+                }
+            ]
+            css_fence = re.search(r"```css\s*(.*?)(?:```|$)", text, flags=re.DOTALL | re.IGNORECASE)
+            if css_fence and css_fence.group(1).strip():
+                files.append({"path": "styles.css", "language": "css", "content": css_fence.group(1).strip()})
+            js_fence = re.search(r"```(?:js|javascript)\s*(.*?)(?:```|$)", text, flags=re.DOTALL | re.IGNORECASE)
+            if js_fence and js_fence.group(1).strip():
+                files.append({"path": "script.js", "language": "javascript", "content": js_fence.group(1).strip()})
+
             msg = pre_text or post_text or _default_assistant_message(default_project_type, title)
             return _clean_conversational_message(msg, default_project_type, title), {
                 "title": title,
@@ -475,19 +504,18 @@ def parse_artifact_response(
                 "project_type": default_project_type,
                 "runtime_type": "html",
                 "entry_file": "index.html",
-                "files": [
-                    {
-                        "path": "index.html",
-                        "language": "html",
-                        "content": _normalize_html_document(html_code, title),
-                    }
-                ],
+                "files": files,
             }
 
-    # 4. Fallback: raw <!DOCTYPE html> or <html> document in response
-    raw_html_match = re.search(r"(<!DOCTYPE\s+html.*</html>|<html.*</html>)", text, flags=re.DOTALL | re.IGNORECASE)
+    # 4. Fallback: raw <!DOCTYPE html> or <html> document in response (even if closing </html> was truncated)
+    raw_html_match = re.search(r"(<!DOCTYPE\s+html.*|<html.*)", text, flags=re.DOTALL | re.IGNORECASE)
     if raw_html_match:
         html_code = raw_html_match.group(1).strip()
+        # Strip trailing </atomic_artifact> or ``` if present
+        html_code = re.sub(r"(?:</atomic_artifact>|```)\s*$", "", html_code, flags=re.IGNORECASE).strip()
+        if "</html>" in html_code.lower():
+            end_idx = html_code.lower().rfind("</html>") + len("</html>")
+            html_code = html_code[:end_idx]
         title = _extract_html_title(html_code) or fallback_title
         pre_text = text[: raw_html_match.start()].strip()
         msg = pre_text or _default_assistant_message(default_project_type, title)
@@ -514,10 +542,14 @@ def _try_parse_artifact_json(
     default_project_type: str,
     fallback_title: str,
 ) -> Optional[dict[str, Any]]:
+    data: Any = None
     try:
         data = json.loads(raw_json)
     except json.JSONDecodeError:
-        return None
+        try:
+            data = json.loads(raw_json, strict=False)
+        except json.JSONDecodeError:
+            return None
     if not isinstance(data, dict):
         return None
 

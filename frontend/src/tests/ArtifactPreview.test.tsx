@@ -37,11 +37,11 @@ describe("ArtifactPreviewCard & Loading State", () => {
         stage="Generating interactive HTML, CSS & JavaScript..."
       />
     );
-    expect(screen.getByText("Creating your game...")).toBeInTheDocument();
+    expect(screen.getByText("Building your game")).toBeInTheDocument();
     expect(
-      screen.getByText("Generating interactive HTML, CSS & JavaScript...")
-    ).toBeInTheDocument();
-    expect(screen.getByText("ATOMIC AI")).toBeInTheDocument();
+      screen.getAllByText("Generating interactive HTML, CSS & JavaScript...").length
+    ).toBeGreaterThan(0);
+    expect(screen.getByText("Designing")).toBeInTheDocument();
   });
 
   it("renders sandboxed iframe preview by default and hides source code until Code is clicked", () => {
@@ -163,5 +163,41 @@ describe("ArtifactPreviewCard & Loading State", () => {
     expect(screen.getByText("Eagle soaring over misty mountains")).toBeInTheDocument();
     expect(screen.getByText("minimax/video-01")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /download video/i })).toBeInTheDocument();
+  });
+
+  it("renders failed generation card with Retry button and Play/Restart + Export on game artifacts", () => {
+    const onRetry = vi.fn();
+    const { rerender } = render(
+      <ArtifactLoadingCard
+        projectType="website"
+        status="failed"
+        stage="Generation failed"
+        errorMessage="The model did not produce a valid website preview."
+        onRetry={onRetry}
+      />
+    );
+    expect(screen.getByText("Website generation failed")).toBeInTheDocument();
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    const retryBtn = screen.getByRole("button", { name: /retry/i });
+    fireEvent.click(retryBtn);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    const gameArtifact: ArtifactItem = {
+      ...SAMPLE_ARTIFACT,
+      id: "art-game-1",
+      title: "2D Platformer",
+      project_type: "game",
+      files: [
+        {
+          path: "index.html",
+          language: "html",
+          content: "<!DOCTYPE html><html><body><canvas id='game'></canvas></body></html>",
+        },
+      ],
+    };
+    rerender(<ArtifactPreviewCard artifact={gameArtifact} />);
+    expect(screen.getByText("Game ready")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /play or restart game/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /export project/i })).toBeInTheDocument();
   });
 });

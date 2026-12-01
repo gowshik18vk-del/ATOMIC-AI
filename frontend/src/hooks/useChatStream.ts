@@ -1,14 +1,22 @@
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { streamChatCompletion } from "../lib/api-client";
-import type { ArtifactItem, AttachmentItem, NormalizedApiError, TokenUsage } from "../types/api";
+import { streamChatCompletion, type ArtifactLifecycleStatus } from "../lib/api-client";
+import type {
+  ArtifactItem,
+  AttachmentItem,
+  ConversationDetail,
+  NormalizedApiError,
+  TokenUsage,
+} from "../types/api";
 
 export interface PendingArtifactState {
-  project_type: "website" | "game" | "application" | "image";
+  project_type: "website" | "game" | "application" | "image" | "video";
+  status: ArtifactLifecycleStatus;
   stage: string;
   aspect_ratio?: string;
   dimensions?: string;
+  errorMessage?: string;
 }
 
 export interface ActiveStreamState {
@@ -79,6 +87,12 @@ export function useChatStream() {
       abortRef.current = controller;
 
       let resolvedConvId = params.conversationId ?? null;
+      let latestAssistantText = "";
+      let latestArtifact: ArtifactItem | null = null;
+      let latestModelMeta = {
+        provider_id: params.providerId,
+        model_id: params.modelId,
+      };
 
       setStreamState({
         ...INITIAL_STREAM,
@@ -106,6 +120,10 @@ export function useChatStream() {
           {
             onMeta: (meta) => {
               resolvedConvId = meta.conversation_id;
+              latestModelMeta = {
+                provider_id: meta.provider_id,
+                model_id: meta.model_id,
+              };
               setStreamState((s) => ({
                 ...s,
                 conversationId: meta.conversation_id,
@@ -120,6 +138,7 @@ export function useChatStream() {
               }
             },
             onDelta: (text) => {
+              latestAssistantText += text;
               setStreamState((s) => ({
                 ...s,
                 pendingAssistantContent: s.pendingAssistantContent + text,
@@ -130,6 +149,7 @@ export function useChatStream() {
                 ...s,
                 pendingArtifact: {
                   project_type: ev.project_type,
+                  status: ev.status ?? "planning",
                   stage: ev.stage,
                   aspect_ratio: ev.aspect_ratio,
                   dimensions: ev.dimensions,
@@ -140,18 +160,86 @@ export function useChatStream() {
               setStreamState((s) => ({
                 ...s,
                 pendingArtifact: s.pendingArtifact
-                  ? { ...s.pendingArtifact, stage: ev.stage }
-                  : { project_type: "website", stage: ev.stage },
+                  ? {
+                      ...s.pendingArtifact,
+                      status: ev.status ?? s.pendingArtifact.status,
+                      stage: ev.stage,
+                    }
+                  : {
+                      project_type: "website",
+                      status: ev.status ?? "generating",
+                      stage: ev.stage,
+                    },
               }));
             },
             onArtifactReady: (artifact) => {
+              latestArtifact = artifact;
               setStreamState((s) => ({
                 ...s,
-                pendingArtifact: null,
+                pendingArtifact: s.pendingArtifact
+                  ? { ...s.pendingArtifact, status: "completed", stage: "Completed" }
+                  : null,
                 completedArtifact: artifact,
               }));
             },
             onDone: (done) => {
+              const finalArtifact = done.artifact ?? latestArtifact;
+              // Optimistically update the conversation cache so the completed artifact card
+              // stays mounted without any flicker or disappearance while refetching.
+              qc.setQueryData<ConversationDetail>(
+                ["conversation", done.conversation_id],
+                (prev) => {
+                  if (!prev) return prev;
+                  const nowIso = new Date().toISOString();
+                  const nextMessages = [...prev.messages];
+                  if (
+                    params.action === "send" &&
+                    params.prompt &&
+                    !nextMessages.some((m) => m.role === "user" && m.content === params.prompt)
+                  ) {
+                    nextMessages.push({
+                      id: `optimistic-user-${Date.now()}`,
+                      conversation_id: done.conversation_id,
+                      role: "user",
+                      content: params.prompt,
+                      model_id: null,
+                      provider_id: null,
+                      token_usage: null,
+                      attachments: params.attachments ?? null,
+                      artifact: null,
+                      error_message: null,
+                      created_at: nowIso,
+                    });
+                  }
+                  const existingIdx = nextMessages.findIndex((m) => m.id === done.message_id);
+                  const assistantMsg = {
+                    id: done.message_id,
+                    conversation_id: done.conversation_id,
+                    role: "assistant" as const,
+                    content:
+                      latestAssistantText ||
+                      (finalArtifact ? `Your **${finalArtifact.title}** is ready.` : ""),
+                    model_id: done.model_id ?? latestModelMeta.model_id,
+                    provider_id: done.provider_id ?? latestModelMeta.provider_id,
+                    token_usage: done.usage,
+                    attachments: null,
+                    artifact: finalArtifact ?? null,
+                    error_message: null,
+                    created_at: nowIso,
+                  };
+                  if (existingIdx >= 0) {
+                    nextMessages[existingIdx] = assistantMsg;
+                  } else {
+                    nextMessages.push(assistantMsg);
+                  }
+                  return {
+                    ...prev,
+                    messages: nextMessages,
+                    updated_at: nowIso,
+                  };
+                }
+              );
+
               setStreamState((s) => ({
                 ...s,
                 isStreaming: false,
@@ -159,7 +247,7 @@ export function useChatStream() {
                 pendingUserContent: null,
                 pendingAssistantContent: "",
                 pendingArtifact: null,
-                completedArtifact: null,
+                completedArtifact: finalArtifact ?? null,
               }));
               qc.invalidateQueries({ queryKey: ["conversations"] });
               qc.invalidateQueries({ queryKey: ["conversation", done.conversation_id] });
@@ -170,6 +258,14 @@ export function useChatStream() {
               setStreamState((s) => ({
                 ...s,
                 isStreaming: false,
+                pendingArtifact: s.pendingArtifact
+                  ? {
+                      ...s.pendingArtifact,
+                      status: "failed",
+                      stage: "Generation failed",
+                      errorMessage: err.message,
+                    }
+                  : null,
                 error: err,
               }));
               if (resolvedConvId) {
@@ -185,12 +281,31 @@ export function useChatStream() {
           if (resolvedConvId) {
             qc.invalidateQueries({ queryKey: ["conversation", resolvedConvId] });
           }
-          setStreamState((s) => ({ ...s, isStreaming: false }));
+          setStreamState((s) => ({
+            ...s,
+            isStreaming: false,
+            pendingArtifact: s.pendingArtifact
+              ? {
+                  ...s.pendingArtifact,
+                  status: "failed",
+                  stage: "Generation stopped",
+                  errorMessage: "Generation was stopped before completion.",
+                }
+              : null,
+          }));
           return;
         }
         setStreamState((s) => ({
           ...s,
           isStreaming: false,
+          pendingArtifact: s.pendingArtifact
+            ? {
+                ...s.pendingArtifact,
+                status: "failed",
+                stage: "Connection interrupted",
+                errorMessage: "Connection interrupted while streaming. Please try again.",
+              }
+            : null,
           error: {
             code: "network_error",
             message: "Connection interrupted while streaming. Please try again.",

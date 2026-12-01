@@ -297,8 +297,10 @@ export function MessageList({
           </div>
         )}
 
-      {/* Streaming assistant response */}
-      {isStreaming && (
+      {/* Streaming or persistent pending/failed/completed generation card */}
+      {(isStreaming ||
+        pendingArtifact?.status === "failed" ||
+        (completedArtifact && !messages.some((m) => m.artifact?.id === completedArtifact.id))) && (
         <div className="w-full" aria-live="polite">
           <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
             <span className="font-semibold text-[var(--text-primary)]">ATOMIC AI</span>
@@ -316,23 +318,31 @@ export function MessageList({
             {pendingAssistantContent ? (
               <>
                 <MarkdownRenderer content={pendingAssistantContent} />
-                {!pendingArtifact && <span className="streaming-cursor" aria-hidden="true" />}
+                {isStreaming && !pendingArtifact && (
+                  <span className="streaming-cursor" aria-hidden="true" />
+                )}
               </>
-            ) : !pendingArtifact ? (
+            ) : isStreaming && !pendingArtifact && !completedArtifact ? (
               <span className="inline-flex items-center gap-2 text-sm text-[var(--text-muted)]">
                 Generating response
                 <span className="streaming-cursor" aria-hidden="true" />
               </span>
             ) : null}
-            {pendingArtifact && (
+            {pendingArtifact && (!completedArtifact || pendingArtifact.status === "failed") && (
               <ArtifactLoadingCard
                 projectType={pendingArtifact.project_type}
+                status={pendingArtifact.status}
                 stage={pendingArtifact.stage}
                 aspectRatio={pendingArtifact.aspect_ratio}
                 dimensions={pendingArtifact.dimensions}
+                errorMessage={pendingArtifact.errorMessage}
+                onRetry={onRetryAfterError}
               />
             )}
-            {completedArtifact && <ArtifactPreviewCard artifact={completedArtifact} />}
+            {completedArtifact &&
+              !messages.some((m) => m.artifact?.id === completedArtifact.id) && (
+                <ArtifactPreviewCard artifact={completedArtifact} />
+              )}
           </div>
         </div>
       )}
