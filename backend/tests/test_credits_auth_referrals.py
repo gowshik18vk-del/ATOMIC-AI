@@ -105,12 +105,12 @@ def test_credits_5000_default_referral_10000_2x_coding_and_owner_unlimited(api_c
         ),
     )
 
-    # 1. Guest starts with 5,000 credits/day and can only access Atomic AI
+    # 1. Guest starts with 5,000 credits/day and can access all models without login
     me = api_client.get("/api/auth/me", headers={"X-Client-Id": "friend-1"}).json()
     assert me["daily_credit_limit"] == 5000
     assert me["credits_remaining_today"] == 5000
 
-    guest_locked = api_client.post(
+    guest_open_access = api_client.post(
         "/api/chat/completions",
         headers={"X-Client-Id": "friend-1"},
         json={
@@ -120,8 +120,8 @@ def test_credits_5000_default_referral_10000_2x_coding_and_owner_unlimited(api_c
             "stream": False,
         },
     )
-    assert guest_locked.status_code == 403
-    assert guest_locked.json()["error"]["code"] == "sign_in_required"
+    assert guest_open_access.status_code == 200
+    assert guest_open_access.json()["credits_charged"] == 120
 
     # Guest signs in via Firebase Authentication to unlock all models
     friend_id_token = make_firebase_id_token(

@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Download, Monitor, Moon, Sun, Trash2 } from "lucide-react";
 import { useConversations, useDeleteConversation } from "../../hooks/useConversations";
 import { useModels } from "../../hooks/useModels";
-import { useAuthStatus, usePreferences, useUpdatePreferences } from "../../hooks/useAppQueries";
+import { usePreferences, useUpdatePreferences } from "../../hooks/useAppQueries";
 import { apiClient } from "../../lib/api-client";
 import { useAppStore } from "../../store/useAppStore";
 import { Badge } from "../ui/Badge";
@@ -12,13 +12,12 @@ import { Button } from "../ui/Button";
 export function SettingsView() {
   const qc = useQueryClient();
   const { data: prefs } = usePreferences();
-  const { data: auth } = useAuthStatus();
   const { data: catalogue } = useModels();
   const { data: conversations = [] } = useConversations();
   const updatePrefs = useUpdatePreferences();
   const deleteConversation = useDeleteConversation();
   const { setTheme, setAuthModalOpen } = useAppStore();
-  const isGuest = auth?.auth_provider === "guest";
+  const isGuest = false;
 
   const [tab, setTab] = useState<"general" | "appearance" | "models" | "data">("general");
   const [instructions, setInstructions] = useState<string | null>(null);

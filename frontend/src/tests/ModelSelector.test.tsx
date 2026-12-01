@@ -170,7 +170,7 @@ describe("ModelSelector", () => {
     });
   });
 
-  it("groups models into non-repeating categories and locks non-Atomic models for guests", async () => {
+  it("groups models into non-repeating categories and allows selecting all models without login", async () => {
     vi.spyOn(api.apiClient, "getModels").mockResolvedValue({
       models: [
         {
@@ -297,10 +297,14 @@ describe("ModelSelector", () => {
       model_id: "gemini-3-flash-preview",
     });
 
-    // Re-open and click locked model -> opens AuthModal instead of selecting
+    // Re-open and click any other model -> selects it directly without opening AuthModal
     await user.click(screen.getByRole("button", { name: /select ai model/i }));
     await user.click(screen.getByText("Mistral Large 4 1T A52B"));
-    expect(onChange).toHaveBeenCalledTimes(1);
-    expect(useAppStore.getState().authModalOpen).toBe(true);
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenLastCalledWith({
+      provider_id: "nvidia",
+      model_id: "mistralai/mistral-large-4-1t-a52b",
+    });
+    expect(useAppStore.getState().authModalOpen).toBe(false);
   });
 });

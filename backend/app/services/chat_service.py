@@ -349,14 +349,6 @@ class ChatService:
         user: Optional[UserAccount],
         requested_model: Optional[str] = None,
     ) -> tuple[Message, ArtifactOut, str, str, int, int]:
-        if user is not None and user.auth_provider == "guest":
-            raise AppError(
-                code="sign_in_required",
-                message="Guests can use Atomic AI text chat for free. Sign in with Google or Email to generate images.",
-                status_code=status.HTTP_403_FORBIDDEN,
-                retryable=False,
-            )
-
         self.router.quota_guard.check_allowance(db, user=user)
         is_unlim = bool(user and (user.is_unlimited or user.is_owner))
         credits_charged = 0 if is_unlim else 120
@@ -485,14 +477,6 @@ class ChatService:
         client_id: str,
         user: Optional[UserAccount],
     ) -> tuple[Message, ArtifactOut, str, str, int, int]:
-        if user is not None and user.auth_provider == "guest":
-            raise AppError(
-                code="sign_in_required",
-                message="Guests can use Atomic AI text chat for free. Sign in with Google or Email to generate videos.",
-                status_code=status.HTTP_403_FORBIDDEN,
-                retryable=False,
-            )
-
         self.router.quota_guard.check_allowance(db, user=user)
         is_unlim = bool(user and (user.is_unlimited or user.is_owner))
         credits_charged = 0 if is_unlim else 250
@@ -754,13 +738,6 @@ class ChatService:
             is_explicit_atomic_media = req.provider_id == "atomic-media"
             video_intent = None if is_explicit_atomic_media else detect_video_intent(latest_user_text)
             if video_intent:
-                if user is not None and user.auth_provider == "guest":
-                    raise AppError(
-                        code="sign_in_required",
-                        message="Guests can use Atomic AI text chat for free. Sign in with Google or Email to generate videos.",
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        retryable=False,
-                    )
                 replicate = self.registry.get_adapter("replicate")
                 use_replicate = isinstance(replicate, ReplicateAdapter) and replicate.is_configured()
                 model_slug = (
@@ -814,13 +791,6 @@ class ChatService:
 
             image_intent = None if (is_explicit_atomic_media or video_intent) else detect_image_intent(latest_user_text)
             if image_intent:
-                if user is not None and user.auth_provider == "guest":
-                    raise AppError(
-                        code="sign_in_required",
-                        message="Guests can use Atomic AI text chat for free. Sign in with Google or Email to generate images.",
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        retryable=False,
-                    )
                 replicate = self.registry.get_adapter("replicate")
                 use_replicate = isinstance(replicate, ReplicateAdapter) and replicate.is_configured()
                 chosen_image_model = req.model_id if req.model_id and "atomic-image" in req.model_id else "atomic-image-flux"

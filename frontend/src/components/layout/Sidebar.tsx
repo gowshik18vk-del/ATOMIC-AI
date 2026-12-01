@@ -37,7 +37,6 @@ export function Sidebar() {
     mobileSidebarOpen,
     setMobileSidebarOpen,
     setSearchOpen,
-    setAuthModalOpen,
     setActiveProjectId,
   } = useAppStore();
   const { data: auth } = useAuthStatus();
@@ -377,11 +376,7 @@ export function Sidebar() {
           <Settings className="h-4 w-4 shrink-0" />
           {!sidebarCollapsed && <span>Settings</span>}
         </NavLink>
-        <button
-          type="button"
-          onClick={() => setAuthModalOpen(true)}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
-        >
+        <div className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-muted)]">
           <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--bg-hover)] text-[var(--text-primary)]">
             <User className="h-3.5 w-3.5" />
           </div>
@@ -389,11 +384,9 @@ export function Sidebar() {
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between">
                 <span className="truncate font-medium text-[var(--text-primary)]">
-                  {auth?.auth_provider !== "guest" && auth?.name ? auth.name : "Sign In / Account"}
+                  ATOMIC AI
                 </span>
-                {(!auth || auth.auth_provider === "guest") && (
-                  <span className="text-[10px] font-semibold text-[var(--accent)]">Login</span>
-                )}
+                <span className="text-[10px] font-semibold text-emerald-500">Open</span>
               </div>
               <div className="truncate text-[11px]">
                 {auth?.is_unlimited
@@ -402,7 +395,7 @@ export function Sidebar() {
               </div>
             </div>
           )}
-        </button>
+        </div>
       </div>
     </aside>
   );

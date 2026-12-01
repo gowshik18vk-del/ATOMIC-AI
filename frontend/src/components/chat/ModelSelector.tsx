@@ -12,7 +12,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useModels, useRefreshModels } from "../../hooks/useModels";
-import { useAuthStatus, usePreferences, useUpdatePreferences } from "../../hooks/useAppQueries";
+import { usePreferences, useUpdatePreferences } from "../../hooks/useAppQueries";
 import { useAppStore } from "../../store/useAppStore";
 import { cn, formatContextLength } from "../../lib/utils";
 import type { NormalizedModel } from "../../types/api";
@@ -87,11 +87,10 @@ export function ModelSelector({ value, onChange, disabled }: ModelSelectorProps)
   const { data: catalogue, isLoading, isError, refetch } = useModels();
   const refreshMutation = useRefreshModels();
   const { data: prefs } = usePreferences();
-  const { data: auth } = useAuthStatus();
   const updatePrefs = useUpdatePreferences();
   const setAuthModalOpen = useAppStore((s) => s.setAuthModalOpen);
 
-  const isGuest = auth?.auth_provider === "guest";
+  const isGuest = false;
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
